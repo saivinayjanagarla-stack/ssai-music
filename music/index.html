@@ -1,0 +1,689 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#2a0f2e" />
+  <meta name="application-name" content="SSAI Music" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="SSAI Music" />
+  <meta
+    name="description"
+    content="SSAI Music — Mobile-first music streaming app with iTunes & Deezer discovery, YouTube playback, taste history, and synced lyrics."
+  />
+  <title>SSAI Music</title>
+  <link rel="icon" type="image/png" sizes="32x32" href="assets/icon-32.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="assets/icon-180.png" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <script>
+    try {
+      if (sessionStorage.getItem("ssai_intro_seen_v1") === "1") {
+        document.documentElement.classList.add("splash-done");
+      }
+    } catch (e) {}
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <!-- Full-Screen Splash Intro (once per session, tap anywhere to skip) -->
+  <div id="splash-screen" class="splash-screen" role="dialog" aria-label="SSAI Music intro">
+    <div class="splash-sparkles" aria-hidden="true">
+      <span class="splash-sparkle sp-1"></span>
+      <span class="splash-sparkle sp-2"></span>
+      <span class="splash-sparkle sp-3"></span>
+      <span class="splash-sparkle sp-4"></span>
+      <span class="splash-sparkle sp-5"></span>
+      <span class="splash-sparkle sp-6"></span>
+      <span class="splash-sparkle sp-7"></span>
+      <span class="splash-sparkle sp-8"></span>
+    </div>
+
+    <div class="splash-center">
+      <div id="splash-logo-stage" class="splash-logo-stage">
+        <div class="splash-glow" aria-hidden="true"></div>
+        <div id="splash-logo-wrap" class="splash-logo-wrap">
+          <img
+            class="splash-logo-img"
+            src="assets/ssai-logo-symbol.png"
+            alt="SSAI Music"
+          />
+          <div class="splash-sweep-mask" aria-hidden="true">
+            <span class="splash-sweep-bar"></span>
+          </div>
+        </div>
+      </div>
+
+      <p id="splash-wordmark" class="splash-wordmark">SSAI Music</p>
+    </div>
+  </div>
+
+  <div class="desktop-stage">
+    <div class="app-frame" id="app-frame">
+      <!-- Sticky Top Greeting & Language Chips -->
+      <header class="app-header">
+        <div class="header-top">
+          <div class="brand">
+            <img
+              id="header-logo-img"
+              class="header-logo-img"
+              src="assets/ssai-logo-symbol.png"
+              alt="SSAI Music"
+            />
+            <div>
+              <h1 class="brand-name" id="greeting-heading">Good evening</h1>
+              <p class="brand-sub" id="header-subtitle">SSAI Music • Music for you</p>
+            </div>
+          </div>
+
+          <button
+            id="header-refresh-btn"
+            type="button"
+            class="glass-icon-btn"
+            aria-label="Refresh home rows"
+            title="Refresh home feed"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+              <path d="M21 3v6h-6" />
+            </svg>
+          </button>
+        </div>
+
+        <!-- Horizontal Scrollable Language Pill Chips -->
+        <nav class="chips-nav" id="chips-nav" aria-label="Language filter">
+          <div class="chips-scroll" id="language-chips" role="tablist">
+            <!-- Populated by script.js -->
+          </div>
+        </nav>
+      </header>
+
+      <!-- Main Scrollable Viewport -->
+      <main class="main-scroll" id="main-scroll">
+        <!-- Global Error Banner -->
+        <div id="error-banner" class="error-banner" role="alert" hidden>
+          <div class="error-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="12" r="10" />
+              <line x1="12" y1="8" x2="12" y2="12" />
+              <line x1="12" y1="16" x2="12.01" y2="16" />
+            </svg>
+          </div>
+          <div class="error-content">
+            <strong id="error-title"></strong>
+            <p id="error-message"></p>
+          </div>
+          <button id="error-close-btn" type="button" class="error-close" aria-label="Dismiss message">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M18 6 6 18M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+
+        <!-- HOME VIEW -->
+        <section id="view-home" class="tab-view is-active" aria-label="Home">
+          <div id="home-rows" class="home-rows">
+            <!-- Horizontal scrolling rows injected by script.js -->
+          </div>
+        </section>
+
+        <!-- SEARCH VIEW -->
+        <section id="view-search" class="tab-view" aria-label="Search" hidden>
+          <form id="search-form" class="search-pill-form" autocomplete="off">
+            <label for="search-input" class="sr-only">Search songs and artists</label>
+            <span class="search-glyph" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="11" cy="11" r="7" />
+                <path d="m20 20-3.5-3.5" />
+              </svg>
+            </span>
+            <input
+              id="search-input"
+              type="search"
+              placeholder="Search any song, artist, or movie..."
+            />
+            <button id="clear-search-btn" type="button" class="clear-input-btn" aria-label="Clear search" hidden>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M18 6 6 18M6 6l12 12" />
+              </svg>
+            </button>
+            <button type="submit" class="accent-pill-btn">Search</button>
+          </form>
+
+          <!-- Browse Categories Grid (shown when search box is empty) -->
+          <div id="search-categories-wrap" class="search-categories-wrap">
+            <div class="section-head spaced-head">
+              <h2>Browse Categories</h2>
+              <span class="soft-pill">Moods &amp; Eras</span>
+            </div>
+            <div id="category-tiles" class="category-grid">
+              <!-- Populated by script.js -->
+            </div>
+          </div>
+
+          <!-- Active Search Results -->
+          <div id="search-results-wrap" hidden>
+            <div id="search-correction-bar" class="search-correction-bar" hidden>
+              <span id="search-correction-text"></span>
+              <button id="search-exact-btn" type="button" class="link-btn"></button>
+            </div>
+
+            <div id="search-groups-meta">
+              <div id="search-artists-section" hidden>
+                <div class="section-head spaced-head">
+                  <h2>Artists</h2>
+                </div>
+                <div id="search-artists-row" class="horiz-row"></div>
+              </div>
+
+              <div id="search-albums-section" hidden>
+                <div class="section-head spaced-head">
+                  <h2>Albums</h2>
+                </div>
+                <div id="search-albums-row" class="horiz-row"></div>
+              </div>
+            </div>
+
+            <div class="section-head spaced-head">
+              <h2 id="search-heading">Songs</h2>
+              <span id="search-scope-pill" class="soft-pill">iTunes + Deezer</span>
+            </div>
+
+            <div id="search-list" class="track-list">
+              <!-- Ranked song results -->
+            </div>
+
+            <div id="search-load-more-wrap" class="load-more-wrap" hidden>
+              <button id="search-load-more-btn" type="button" class="outline-pill-btn">
+                Load more
+              </button>
+            </div>
+
+            <div id="search-empty" class="empty-card" hidden>
+              <p id="search-empty-text">No songs found.</p>
+            </div>
+
+            <!-- YouTube Fallback Prompt (< 5 relevant iTunes results) -->
+            <div id="yt-fallback-prompt" class="yt-fallback-box" hidden>
+              <p class="muted-copy">Didn't find the exact song in iTunes?</p>
+              <button id="yt-fallback-btn" type="button" class="accent-pill-btn">
+                Search more on YouTube
+              </button>
+            </div>
+
+            <!-- From YouTube Section -->
+            <div id="yt-results-section" hidden>
+              <div class="section-head spaced-head">
+                <h2>From YouTube</h2>
+                <span class="soft-pill">Direct Audio</span>
+              </div>
+              <div id="yt-results-list" class="track-list"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- LIBRARY VIEW (Songs, Albums, Artists) -->
+        <section id="view-library" class="tab-view" aria-label="Library" hidden>
+          <div class="library-switch library-switch-3" role="tablist" aria-label="Library sections">
+            <button id="lib-tab-songs" type="button" class="lib-pill is-active" role="tab" aria-selected="true">
+              Songs (<span id="lib-songs-count">0</span>)
+            </button>
+            <button id="lib-tab-albums" type="button" class="lib-pill" role="tab" aria-selected="false">
+              Albums (<span id="lib-albums-count">0</span>)
+            </button>
+            <button id="lib-tab-artists" type="button" class="lib-pill" role="tab" aria-selected="false">
+              Artists (<span id="lib-artists-count">0</span>)
+            </button>
+          </div>
+
+          <div id="library-songs-panel">
+            <div class="section-head">
+              <h2>Favorites</h2>
+              <span id="lib-fav-count" class="soft-pill">0</span>
+            </div>
+            <div id="favorites-list" class="track-list">
+              <!-- Heart-saved songs -->
+            </div>
+            <div id="favorites-empty" class="empty-card" hidden>
+              <p>Tap the heart icon on any song to save it to your Library.</p>
+            </div>
+
+            <div class="section-head spaced-head">
+              <h2>Recently Played</h2>
+              <span id="lib-recent-count" class="soft-pill">0</span>
+            </div>
+            <div id="recent-list" class="track-list">
+              <!-- Recently played songs -->
+            </div>
+            <div id="recent-empty" class="empty-card" hidden>
+              <p>Songs you play will appear here.</p>
+            </div>
+          </div>
+
+          <div id="library-albums-panel" hidden>
+            <div id="saved-albums-list" class="saved-albums-grid"></div>
+            <div id="saved-albums-empty" class="empty-card" hidden>
+              <p>Tap Save album on any album page to build your collection.</p>
+            </div>
+          </div>
+
+          <div id="library-artists-panel" hidden>
+            <div id="followed-artists-list" class="followed-artists-grid"></div>
+            <div id="followed-artists-empty" class="empty-card" hidden>
+              <p>Follow artists from their page to see them here.</p>
+            </div>
+          </div>
+        </section>
+
+        <!-- PROFILE VIEW -->
+        <section id="view-profile" class="tab-view" aria-label="Profile" hidden>
+          <div class="section-head">
+            <h2>SSAI Music • Taste Profile</h2>
+          </div>
+
+          <div class="settings-stack">
+            <div class="glass-card profile-hero-card">
+              <div class="profile-stat">
+                <span class="stat-label">Top Language</span>
+                <strong id="profile-top-lang" class="stat-value">Not enough plays yet</strong>
+              </div>
+              <div class="profile-stat">
+                <span class="stat-label">Total Plays</span>
+                <strong id="profile-total-plays" class="stat-value">0</strong>
+              </div>
+            </div>
+
+            <div class="glass-card settings-card">
+              <h3>Top Artists</h3>
+              <div id="profile-top-artists" class="top-artists-chips">
+                <p class="muted-copy">Play a few songs to see your top artists here.</p>
+              </div>
+            </div>
+
+            <div class="glass-card settings-card">
+              <div class="settings-row">
+                <div>
+                  <h3>YouTube Playback Key</h3>
+                  <p id="settings-api-status" class="muted-copy">Checking script.js...</p>
+                </div>
+                <span id="settings-api-badge" class="status-dot"></span>
+              </div>
+              <p class="settings-hint">
+                Line 1 of <code>script.js</code>: <code>const API_KEY = "...";</code>
+              </p>
+            </div>
+
+            <div class="glass-card settings-card">
+              <h3>History &amp; Cache</h3>
+              <p id="settings-cache-summary" class="muted-copy">Browsing cached 6h • video IDs cached forever.</p>
+              <div class="settings-actions">
+                <button id="clear-history-btn" type="button" class="outline-pill-btn danger-outline">
+                  Clear my history
+                </button>
+                <button id="clear-cache-btn" type="button" class="outline-pill-btn">
+                  Clear API cache
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ARTIST PAGE OVERLAY (within main frame) -->
+        <section id="artist-sheet" class="artist-sheet" aria-label="Artist page" hidden>
+          <div class="artist-hero">
+            <div class="artist-hero-media" id="artist-hero-media">
+              <img id="artist-hero-img" src="" alt="" loading="lazy" />
+              <div class="artist-hero-fade" aria-hidden="true"></div>
+            </div>
+            <button id="artist-back-btn" type="button" class="glass-icon-btn detail-back-btn" aria-label="Back">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                <path d="m15 18-6-6 6-6" />
+              </svg>
+            </button>
+            <div class="artist-hero-content">
+              <span class="np-kicker">Artist</span>
+              <h2 id="artist-sheet-name" class="detail-hero-title">Artist</h2>
+              <p id="artist-sheet-sub" class="muted-copy">Loading artist...</p>
+            </div>
+          </div>
+
+          <div class="detail-action-row">
+            <button id="artist-play-btn" type="button" class="accent-pill-btn detail-primary-btn">
+              Play
+            </button>
+            <button id="artist-shuffle-btn" type="button" class="outline-pill-btn">
+              Shuffle
+            </button>
+            <button id="artist-follow-btn" type="button" class="outline-pill-btn">
+              Follow
+            </button>
+          </div>
+
+          <div id="artist-error-card" class="empty-card" hidden></div>
+
+          <div id="artist-popular-section" class="detail-section">
+            <div class="section-head">
+              <h2>Popular</h2>
+            </div>
+            <div id="artist-songs-list" class="track-list"></div>
+          </div>
+
+          <div id="artist-albums-section" class="detail-section" hidden>
+            <div class="section-head">
+              <h2>Albums</h2>
+            </div>
+            <div id="artist-albums-row" class="horiz-row"></div>
+          </div>
+
+          <div id="artist-singles-section" class="detail-section" hidden>
+            <div class="section-head">
+              <h2>Singles and EPs</h2>
+            </div>
+            <div id="artist-singles-row" class="horiz-row"></div>
+          </div>
+
+          <div id="artist-related-section" class="detail-section" hidden>
+            <div class="section-head">
+              <h2>Fans also like</h2>
+            </div>
+            <div id="artist-related-row" class="horiz-row"></div>
+          </div>
+        </section>
+
+        <!-- ALBUM PAGE OVERLAY -->
+        <section id="album-sheet" class="artist-sheet" aria-label="Album page" hidden>
+          <div class="detail-top-bar">
+            <button id="album-back-btn" type="button" class="glass-icon-btn" aria-label="Back">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                <path d="m15 18-6-6 6-6" />
+              </svg>
+            </button>
+            <span class="np-kicker">Album</span>
+            <span class="np-header-spacer" aria-hidden="true"></span>
+          </div>
+
+          <div class="album-hero">
+            <div id="album-cover-wrap" class="album-hero-cover">
+              <img id="album-cover-img" src="" alt="" loading="lazy" />
+            </div>
+            <h2 id="album-page-title" class="detail-hero-title">Album</h2>
+            <button id="album-artist-btn" type="button" class="hero-artist-link">Artist</button>
+            <p id="album-page-meta" class="muted-copy">Loading album...</p>
+
+            <div class="detail-action-row album-actions-center">
+              <button id="album-play-btn" type="button" class="accent-pill-btn detail-primary-btn">
+                Play
+              </button>
+              <button id="album-shuffle-btn" type="button" class="outline-pill-btn">
+                Shuffle
+              </button>
+              <button id="album-save-btn" type="button" class="outline-pill-btn">
+                Save album
+              </button>
+            </div>
+          </div>
+
+          <div id="album-error-card" class="empty-card" hidden></div>
+
+          <div id="album-tracks-list" class="track-list album-tracks-list"></div>
+        </section>
+
+        <!-- CATEGORY / SEE ALL DRILLDOWN OVERLAY -->
+        <section id="category-sheet" class="artist-sheet" aria-label="Category songs" hidden>
+          <div class="artist-sheet-header">
+            <button id="category-back-btn" type="button" class="glass-icon-btn" aria-label="Back">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                <path d="m15 18-6-6 6-6" />
+              </svg>
+            </button>
+            <div class="artist-sheet-meta">
+              <h2 id="category-sheet-title">Category</h2>
+              <p id="category-sheet-sub" class="muted-copy">Browse songs</p>
+            </div>
+          </div>
+
+          <div id="category-lang-bar" class="chips-scroll category-lang-bar" role="tablist" aria-label="Category language">
+            <!-- Language pills populated by script.js -->
+          </div>
+
+          <div id="category-songs-list" class="track-list"></div>
+
+          <div id="category-load-more-wrap" class="load-more-wrap" hidden>
+            <button id="category-load-more-btn" type="button" class="outline-pill-btn">
+              Load more
+            </button>
+          </div>
+
+          <div id="category-empty" class="empty-card" hidden>
+            <p>No songs found for this selection.</p>
+          </div>
+        </section>
+      </main>
+
+      <!-- Toast Message -->
+      <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+      <!-- Mini Player above Bottom Nav -->
+      <div id="mini-player" class="mini-player is-hidden" role="region" aria-label="Mini player">
+        <div class="mini-progress-line">
+          <div id="mini-progress-fill" class="mini-progress-fill"></div>
+        </div>
+        <div class="mini-player-inner">
+          <button id="mini-open-btn" type="button" class="mini-track-trigger" aria-label="Open Now Playing screen">
+            <span id="mini-thumb-wrap" class="mini-thumb-wrap">
+              <img id="mini-thumb" class="mini-thumb" src="" alt="" loading="lazy" />
+            </span>
+            <div class="mini-meta">
+              <strong id="mini-title" class="mini-title">Select a song</strong>
+              <span id="mini-artist" class="mini-artist">SSAI Music</span>
+            </div>
+          </button>
+
+          <div class="mini-controls">
+            <button id="mini-play-btn" type="button" class="mini-btn accent-circle" aria-label="Play">
+              <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M8.5 5.5v13l10.5-6.5L8.5 5.5z" />
+              </svg>
+            </button>
+            <button id="mini-next-btn" type="button" class="mini-btn" aria-label="Next song">
+              <svg viewBox="0 0 24 24" fill="currentColor">
+                <path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z" />
+              </svg>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Floating Glass Bottom Navigation Bar -->
+      <nav class="bottom-nav" aria-label="Primary navigation">
+        <button type="button" class="nav-item is-active" data-nav="home" aria-current="page">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1v-9.5Z" />
+          </svg>
+          <span>Home</span>
+        </button>
+
+        <button type="button" class="nav-item" data-nav="search">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="11" cy="11" r="7" />
+            <path d="m20 20-3.5-3.5" />
+          </svg>
+          <span>Search</span>
+        </button>
+
+        <button type="button" class="nav-item" data-nav="library">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z" />
+          </svg>
+          <span>Library</span>
+        </button>
+
+        <button type="button" class="nav-item" data-nav="profile">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="8" r="4" />
+            <path d="M4 20c0-3.87 3.58-6 8-6s8 2.13 8 6" />
+          </svg>
+          <span>Profile</span>
+        </button>
+      </nav>
+
+      <!-- Full-Screen Now Playing Screen -->
+      <section
+        id="now-playing-screen"
+        class="now-playing-screen mode-cover"
+        aria-label="Now Playing"
+        aria-hidden="true"
+      >
+        <div class="np-bg-wrap" aria-hidden="true">
+          <div id="np-bg-a" class="np-bg-layer is-visible"></div>
+          <div id="np-bg-b" class="np-bg-layer"></div>
+          <div class="np-bg-dim"></div>
+        </div>
+
+        <div class="np-header">
+          <button id="np-close-btn" type="button" class="glass-icon-btn" aria-label="Minimize player">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <path d="m6 9 6 6 6-6" />
+            </svg>
+          </button>
+
+          <div class="np-heading-center">
+            <span class="np-kicker">Now Playing</span>
+            <span id="np-source-badge" class="np-lang-tag">Ready</span>
+          </div>
+
+          <span class="np-header-spacer" aria-hidden="true"></span>
+        </div>
+
+        <!-- Three-Mode Segmented Control: Cover | Video | Lyrics -->
+        <div class="np-mode-segmented" role="tablist" aria-label="Now Playing view mode">
+          <button type="button" class="np-seg-btn is-active" data-np-mode="cover" role="tab" aria-selected="true">Cover</button>
+          <button type="button" class="np-seg-btn" data-np-mode="video" role="tab" aria-selected="false">Video</button>
+          <button type="button" class="np-seg-btn" data-np-mode="lyrics" role="tab" aria-selected="false">Lyrics</button>
+        </div>
+
+        <!-- Main Area (Cover or Lyrics; hidden in Video mode) -->
+        <div class="np-main" id="np-main">
+          <!-- Cover View -->
+          <div id="np-cover-stage" class="np-cover-stage">
+            <img id="np-cover-img" class="np-cover-img" src="" alt="" loading="lazy" />
+          </div>
+
+          <!-- Lyrics View -->
+          <div id="np-lyrics-view" class="np-lyrics-view" hidden>
+            <div id="lyrics-blobs" class="lyrics-blobs" aria-hidden="true">
+              <span class="lyrics-blob blob-1"></span>
+              <span class="lyrics-blob blob-2"></span>
+              <span class="lyrics-blob blob-3"></span>
+            </div>
+            <div class="lyrics-toolbar">
+              <div class="lyrics-status-wrap">
+                <span id="lyrics-status-label" class="lyrics-query-info">Tap Lyrics to load</span>
+                <span id="lyrics-timing-note" class="lyrics-timing-note" hidden>Approximate timing</span>
+              </div>
+
+              <div class="lyrics-toolbar-actions">
+                <div id="offset-control" class="offset-control" aria-label="Lyrics sync offset">
+                  <button id="offset-minus-btn" type="button" class="offset-btn" title="Shift lyrics earlier by 0.5s">-0.5s</button>
+                  <span id="offset-value-label" class="offset-val">0.0s</span>
+                  <button id="offset-plus-btn" type="button" class="offset-btn" title="Shift lyrics later by 0.5s">+0.5s</button>
+                </div>
+                <button id="lyrics-edit-toggle" type="button" class="outline-pill-btn tiny-btn">
+                  Edit &amp; retry
+                </button>
+              </div>
+            </div>
+
+            <form id="lyrics-retry-form" class="lyrics-retry-form" hidden>
+              <div class="retry-fields">
+                <input id="retry-track-input" type="text" placeholder="Song title" aria-label="Song title" required />
+                <input id="retry-artist-input" type="text" placeholder="Artist name" aria-label="Artist name" />
+              </div>
+              <button type="submit" class="accent-pill-btn">Search again</button>
+            </form>
+
+            <div id="lyrics-scroll-container" class="lyrics-scroll-container">
+              <div id="lyrics-content" class="lyrics-content"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Dedicated Player Slot (never overlaps anything, always visible >= 200x200) -->
+        <div class="np-player-slot" id="np-player-slot">
+          <div class="yt-card" id="yt-card">
+            <div class="yt-video-box" id="yt-video-box">
+              <div id="yt-player"></div>
+            </div>
+            <span class="yt-card-label">Video</span>
+          </div>
+        </div>
+
+        <!-- Track Info & Controls -->
+        <div class="np-footer">
+          <div class="np-track-row">
+            <div class="np-track-text">
+              <h2 id="np-title" class="np-title">Select a song</h2>
+              <div class="np-sub-links">
+                <button id="np-artist" type="button" class="np-artist np-link-btn">Artist</button>
+                <button id="np-album" type="button" class="np-album np-link-btn" hidden></button>
+              </div>
+            </div>
+            <button id="np-fav-btn" type="button" class="np-fav-btn" aria-label="Save to favorites" aria-pressed="false">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z" />
+              </svg>
+            </button>
+          </div>
+
+          <div class="np-seek-wrap">
+            <div id="np-seek-bar" class="np-seek-bar" role="slider" aria-label="Seek audio" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" tabindex="0">
+              <div id="np-seek-fill" class="np-seek-fill">
+                <span class="np-seek-thumb"></span>
+              </div>
+            </div>
+            <div class="np-time-row">
+              <span id="np-current-time">0:00</span>
+              <span id="np-total-time">0:00</span>
+            </div>
+          </div>
+
+          <div class="np-transport">
+            <button id="np-prev-btn" type="button" class="np-ctrl-btn" aria-label="Previous song">
+              <svg viewBox="0 0 24 24" fill="currentColor">
+                <path d="M6 6h2v12H6zm3.5 6 8.5 6V6z" />
+              </svg>
+            </button>
+
+            <button id="np-play-btn" type="button" class="np-play-btn" aria-label="Play">
+              <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M8.5 5.5v13l10.5-6.5L8.5 5.5z" />
+              </svg>
+            </button>
+
+            <button id="np-next-btn" type="button" class="np-ctrl-btn" aria-label="Next song">
+              <svg viewBox="0 0 24 24" fill="currentColor">
+                <path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z" />
+              </svg>
+            </button>
+          </div>
+
+          <div class="wrong-song-row">
+            <button id="wrong-song-btn" type="button" class="wrong-song-btn">
+              Wrong song?
+            </button>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <script src="script.js"></script>
+  <script src="https://www.youtube.com/iframe_api" async></script>
+</body>
+</html>
