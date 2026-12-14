@@ -1,5 +1,5 @@
 const API_KEY = "AIzaSyCLSvVjeJkynT6AtI_6ozcceDCOSJQdbXk";
-const ENABLE_LYRICS = false;
+const ENABLE_LYRICS = true;
 
 const CHIP_LANGUAGES = ["All", "Telugu", "Hindi", "Tamil", "English"];
 const ALLOWED_LANGUAGES = new Set(["Telugu", "Hindi", "Tamil", "English"]);
@@ -62,6 +62,7 @@ const ENGLISH_GENRES = new Set([
 const ITUNES_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
 const DEEZER_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
 const LOOKUP_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
+const ALBUM_CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 const YT_FALLBACK_CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour
 const YT_META_MATCH_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 const MAX_CONCURRENT_REQUESTS = 6;
@@ -71,6 +72,8 @@ const ITUNES_CACHE_PREFIX = "swara_itunes_v6:";
 const DEEZER_CACHE_PREFIX = "swara_deezer_v1:";
 const SEARCH_CACHE_PREFIX = "swara_search_v1:";
 const LOOKUP_CACHE_PREFIX = "swara_lookup_v1:";
+const ALBUM_CACHE_PREFIX = "swara_album_24h_v1:";
+const PLAYLIST_CACHE_PREFIX = "swara_playlist_v1:";
 const HOME_SNAPSHOT_PREFIX = "swara_home_swr_v1:";
 const ARTIST_META_CACHE_PREFIX = "swara_artist_meta_v1:";
 const YT_FALLBACK_CACHE_PREFIX = "swara_yt_search_v1:";
@@ -424,9 +427,13 @@ const dom = {
   lyricsRetryForm: document.getElementById("lyrics-retry-form"),
   retryTrackInput: document.getElementById("retry-track-input"),
   retryArtistInput: document.getElementById("retry-artist-input"),
+  lyricsPasteToggle: document.getElementById("lyrics-paste-toggle"),
+  lyricsPasteForm: document.getElementById("lyrics-paste-form"),
+  lyricsPasteInput: document.getElementById("lyrics-paste-input"),
   lyricsScrollContainer: document.getElementById("lyrics-scroll-container"),
   lyricsContent: document.getElementById("lyrics-content"),
   lyricsGoogleCard: document.getElementById("lyrics-google-card"),
+  lyricsGoogleMsg: document.getElementById("lyrics-google-msg"),
   lyricsGoogleBtn: document.getElementById("lyrics-google-btn"),
   npTitle: document.getElementById("np-title"),
   npArtist: document.getElementById("np-artist"),
@@ -753,6 +760,8 @@ function bindEvents() {
     clearStorageByPrefix(DEEZER_CACHE_PREFIX);
     clearStorageByPrefix(SEARCH_CACHE_PREFIX);
     clearStorageByPrefix(LOOKUP_CACHE_PREFIX);
+    clearStorageByPrefix(ALBUM_CACHE_PREFIX);
+    clearStorageByPrefix(PLAYLIST_CACHE_PREFIX);
     clearStorageByPrefix(HOME_SNAPSHOT_PREFIX);
     clearStorageByPrefix(LYRICS_CACHE_PREFIX);
     clearStorageByPrefix(YT_FALLBACK_CACHE_PREFIX);
@@ -819,7 +828,27 @@ function bindEvents() {
 
   dom.lyricsEditToggle.addEventListener("click", () => {
     dom.lyricsRetryForm.hidden = !dom.lyricsRetryForm.hidden;
+    if (!dom.lyricsRetryForm.hidden && dom.lyricsPasteForm) {
+      dom.lyricsPasteForm.hidden = true;
+    }
   });
+
+  if (dom.lyricsPasteToggle && dom.lyricsPasteForm) {
+    dom.lyricsPasteToggle.addEventListener("click", () => {
+      dom.lyricsPasteForm.hidden = !dom.lyricsPasteForm.hidden;
+      if (!dom.lyricsPasteForm.hidden) {
+        dom.lyricsRetryForm.hidden = true;
+        dom.lyricsPasteInput?.focus();
+      }
+    });
+
+    dom.lyricsPasteForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const rawText = (dom.lyricsPasteInput?.value || "").trim();
+      if (!rawText || !state.currentSong) return;
+      applyPastedLyrics(state.currentSong, rawText);
+    });
+  }
 
   dom.lyricsRetryForm.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -2109,7 +2138,7 @@ const MOOD_RECIPES = [
     title: "Melody",
     sub: "Soothing tunes",
     gradient: "linear-gradient(135deg, #6366f1, #d946ef)",
-    terms: ["melody songs", "romantic melody"],
+    terms: ["melody songs", "soft songs", "evergreen melodies", "slow songs", "soothing"],
   },
   {
     id: "mellow",
@@ -2117,7 +2146,7 @@ const MOOD_RECIPES = [
     title: "Mellow",
     sub: "Soft & easy",
     gradient: "linear-gradient(135deg, #7c3aed, #db2777)",
-    terms: ["mellow acoustic chill", "soft melody"],
+    terms: ["mellow chill", "soft melody", "acoustic chill", "calm songs", "unplugged"],
   },
   {
     id: "feel-good",
@@ -2125,7 +2154,7 @@ const MOOD_RECIPES = [
     title: "Feel Good",
     sub: "Bright vibes",
     gradient: "linear-gradient(135deg, #ec4899, #f59e0b)",
-    terms: ["feel good hits", "happy hits"],
+    terms: ["feel good hits", "happy songs", "upbeat melody", "breezy hits", "cheerful"],
   },
   {
     id: "1am",
@@ -2133,7 +2162,7 @@ const MOOD_RECIPES = [
     title: "1 AM Feels",
     sub: "Late night mood",
     gradient: "linear-gradient(135deg, #312e81, #9333ea)",
-    terms: ["late night chill", "unplugged slow"],
+    terms: ["late night chill", "unplugged slow", "midnight vibes", "slow melody", "night drive"],
   },
   {
     id: "rain",
@@ -2141,7 +2170,7 @@ const MOOD_RECIPES = [
     title: "Rain Songs",
     sub: "Monsoon magic",
     gradient: "linear-gradient(135deg, #0284c7, #7e22ce)",
-    terms: ["rain songs", "monsoon hits"],
+    terms: ["rain songs", "monsoon hits", "varsham songs", "rainy day", "breeze melody"],
   },
   {
     id: "travel",
@@ -2149,7 +2178,7 @@ const MOOD_RECIPES = [
     title: "Travel Songs",
     sub: "Highway soundtrack",
     gradient: "linear-gradient(135deg, #0d9488, #8b5cf6)",
-    terms: ["road trip hits", "travel songs"],
+    terms: ["road trip hits", "travel songs", "highway songs", "drive hits", "journey songs"],
   },
   {
     id: "old-melody",
@@ -2158,13 +2187,13 @@ const MOOD_RECIPES = [
     sub: "Pre-2000 classics",
     gradient: "linear-gradient(135deg, #92400e, #b83fc9)",
     yearMax: 1999,
-    legendArtistsByLang: {
-      Telugu: ["S. P. Balasubrahmanyam", "P. Susheela", "S. Janaki", "K. S. Chithra", "Ghantasala", "Ilaiyaraaja"],
-      Tamil: ["Ilaiyaraaja", "S. P. Balasubrahmanyam", "S. Janaki", "K. S. Chithra"],
-      Hindi: ["Lata Mangeshkar", "Kishore Kumar", "Kumar Sanu", "Alka Yagnik"],
-      English: ["90s soft rock", "80s ballads"],
+    eraArtistsByLang: {
+      Telugu: ["S. P. Balasubrahmanyam", "P. Susheela", "S. Janaki", "K. S. Chithra", "Ghantasala", "Ilaiyaraaja", "Ramesh Naidu"],
+      Tamil: ["Ilaiyaraaja", "S. P. Balasubrahmanyam", "S. Janaki", "K. S. Chithra", "P. Susheela"],
+      Hindi: ["Lata Mangeshkar", "Kishore Kumar", "Kumar Sanu", "Alka Yagnik", "Udit Narayan"],
+      English: ["80s ballads", "70s soft rock", "90s soft rock"],
     },
-    terms: ["old melody classics", "retro evergreen"],
+    terms: ["old melody classics", "retro evergreen", "golden oldies", "80s melody", "classic hits"],
   },
   {
     id: "90s",
@@ -2174,7 +2203,13 @@ const MOOD_RECIPES = [
     gradient: "linear-gradient(135deg, #7e22ce, #e11d48)",
     yearMin: 1990,
     yearMax: 1999,
-    terms: ["90s hits", "90s evergreen"],
+    eraArtistsByLang: {
+      Telugu: ["Ilaiyaraaja", "Koti", "M. M. Keeravani", "Vidyasagar", "S. P. Balasubrahmanyam", "K. S. Chithra", "Mano"],
+      Hindi: ["Nadeem-Shravan", "Kumar Sanu", "Udit Narayan", "Alka Yagnik", "Anu Malik", "A. R. Rahman"],
+      Tamil: ["A. R. Rahman", "Ilaiyaraaja", "S. P. Balasubrahmanyam", "K. S. Chithra", "Hariharan"],
+      English: ["90s pop hits", "90s r&b", "90s rock"],
+    },
+    terms: ["90s hits", "90s evergreen", "90s melody", "90s love songs", "90s classics"],
   },
   {
     id: "2000s-love",
@@ -2184,7 +2219,13 @@ const MOOD_RECIPES = [
     gradient: "linear-gradient(135deg, #be185d, #6d28d9)",
     yearMin: 2000,
     yearMax: 2009,
-    terms: ["2000s love songs", "2000s romance hits"],
+    eraArtistsByLang: {
+      Telugu: ["Devi Sri Prasad", "Mani Sharma", "Harris Jayaraj", "Mickey J Meyer", "Karthik", "Chakri", "K. S. Chithra"],
+      Hindi: ["Pritam", "Sonu Nigam", "Shreya Ghoshal", "Atif Aslam", "A. R. Rahman", "Mohit Chauhan"],
+      Tamil: ["Harris Jayaraj", "Yuvan Shankar Raja", "A. R. Rahman", "Karthik", "Haricharan"],
+      English: ["2000s love songs", "2000s pop romance", "2000s r&b"],
+    },
+    terms: ["2000s love songs", "2000s romance", "2000s melody", "2000s hits", "love classics"],
   },
   {
     id: "sad",
@@ -2192,7 +2233,7 @@ const MOOD_RECIPES = [
     title: "Sad Songs",
     sub: "Viraham & heartbreak",
     gradient: "linear-gradient(135deg, #4338ca, #9d174d)",
-    terms: ["sad", "heartbreak", "viraham", "pain"],
+    terms: ["sad songs", "heartbreak", "pain", "viraham", "emotional"],
   },
   {
     id: "devotional",
@@ -2200,7 +2241,7 @@ const MOOD_RECIPES = [
     title: "Devotional",
     sub: "Peace & bhakti",
     gradient: "linear-gradient(135deg, #9333ea, #d97706)",
-    terms: ["devotional", "bhakti songs"],
+    terms: ["devotional", "bhakti songs", "temple songs", "stothram", "suprabhatam"],
   },
   {
     id: "mass",
@@ -2208,7 +2249,7 @@ const MOOD_RECIPES = [
     title: "Mass Beats",
     sub: "High energy",
     gradient: "linear-gradient(135deg, #be123c, #a855f7)",
-    terms: ["mass songs", "item mass hits"],
+    terms: ["mass songs", "mass beats", "item songs", "action mass", "dance mass"],
   },
   {
     id: "folk",
@@ -2216,7 +2257,7 @@ const MOOD_RECIPES = [
     title: "Folk and Janapada",
     sub: "Roots & beats",
     gradient: "linear-gradient(135deg, #c026d3, #ea580c)",
-    terms: ["folk songs", "janapada"],
+    terms: ["folk songs", "janapada", "telugu folk", "village folk", "folk beats"],
   },
   {
     id: "dj",
@@ -2224,7 +2265,7 @@ const MOOD_RECIPES = [
     title: "DJ and Remix",
     sub: "Club & bass",
     gradient: "linear-gradient(135deg, #e11d48, #9333ea)",
-    terms: ["dj remix", "remix hits"],
+    terms: ["dj remix", "remix hits", "club mix", "dj songs", "party remix"],
   },
   {
     id: "party",
@@ -2232,7 +2273,7 @@ const MOOD_RECIPES = [
     title: "Party",
     sub: "Dance floor",
     gradient: "linear-gradient(135deg, #f43f5e, #c026d3)",
-    terms: ["party songs", "dance hits"],
+    terms: ["party songs", "dance hits", "club hits", "celebration songs", "dj party"],
   },
   {
     id: "workout",
@@ -2240,7 +2281,7 @@ const MOOD_RECIPES = [
     title: "Workout",
     sub: "Pump up energy",
     gradient: "linear-gradient(135deg, #dc2626, #7c3aed)",
-    terms: ["workout hits", "gym motivational"],
+    terms: ["workout hits", "gym motivational", "pump up", "energetic beats", "running hits"],
   },
 ];
 
@@ -2272,34 +2313,333 @@ const MOOD_ROW_TITLES = {
   },
 };
 
+function hashSeedString(str) {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i += 1) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+function seededShuffleByKey(list, seedKey) {
+  const arr = [...(list || [])];
+  if (arr.length <= 1) return arr;
+  let stateSeed = hashSeedString(String(seedKey || "ssai")) || 1;
+  const nextRand = () => {
+    stateSeed = (stateSeed + 0x6d2b79f5) | 0;
+    let t = Math.imul(stateSeed ^ (stateSeed >>> 15), 1 | stateSeed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  for (let i = arr.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(nextRand() * (i + 1));
+    const tmp = arr[i];
+    arr[i] = arr[j];
+    arr[j] = tmp;
+  }
+  return arr;
+}
+
+function isRemixSong(song) {
+  const text = `${song?.title || ""} ${song?.album || ""}`.toLowerCase();
+  return /\b(remix|dj\s+mix|mashup|club\s+mix|rework|slowed|reverb)\b/.test(text);
+}
+
+function songMatchesEraRecipe(song, recipe) {
+  if (!recipe.yearMin && !recipe.yearMax) return true;
+  const yr = song.releaseDate ? Number(String(song.releaseDate).slice(0, 4)) : 0;
+  if (yr > 0) {
+    if ((!recipe.yearMin || yr >= recipe.yearMin) && (!recipe.yearMax || yr <= recipe.yearMax)) {
+      return true;
+    }
+  }
+  // iTunes often lists re-release dates; also check album/title for era indicators
+  const text = `${song.album || ""} ${song.title || ""}`.toLowerCase();
+  const yearMatches = text.match(/\b(19\d{2}|20\d{2})\b/g) || [];
+  for (const ym of yearMatches) {
+    const parsed = Number(ym);
+    if ((!recipe.yearMin || parsed >= recipe.yearMin) && (!recipe.yearMax || parsed <= recipe.yearMax)) {
+      return true;
+    }
+  }
+  if (recipe.id === "90s" && /\b(90s|90's|nineties)\b/.test(text)) return true;
+  if (recipe.id === "2000s-love" && /\b(2000s|2000's)\b/.test(text)) return true;
+  if (recipe.id === "old-melody" && /\b(retro|classic|evergreen|golden|80s|70s|90s)\b/.test(text)) {
+    return true;
+  }
+  return false;
+}
+
+function getSeedArtistsForLanguageAndRecipe(recipe, effectiveLang) {
+  const eraArtists = recipe.eraArtistsByLang?.[effectiveLang] || [];
+  const catalog = Array.isArray(window.SSAI_ARTISTS_CATALOG) ? window.SSAI_ARTISTS_CATALOG : [];
+  const catalogMatches = catalog
+    .filter((entry) => {
+      const langs = entry.languages || [entry.language];
+      if (!langs.includes(effectiveLang)) return false;
+      const groups = entry.groups || [entry.group];
+      if (recipe.id === "folk") return groups.includes("Folk") || groups.includes("Singers");
+      if (recipe.id === "old-melody" || recipe.id === "90s") return groups.includes("Legends") || groups.includes("Music Directors");
+      return groups.includes("Music Directors") || groups.includes("Singers");
+    })
+    .map((entry) => entry.name);
+
+  return [...new Set([...eraArtists, ...catalogMatches])];
+}
+
+function scoreMoodPlaylistSong(song, recipe, seedArtistsLower) {
+  let score = 0;
+  const normArtist = normalizeSearchText(song.artist || "");
+  const primaryArtist = normalizeSearchText(cleanArtistForLyrics(song.artist) || "");
+  const text = `${song.title || ""} ${song.album || ""} ${song.genre || ""}`.toLowerCase();
+
+  if (
+    seedArtistsLower.some(
+      (seed) => normArtist.includes(seed) || primaryArtist.includes(seed)
+    )
+  ) {
+    score += 4;
+  }
+
+  for (const term of recipe.terms || []) {
+    const words = term.toLowerCase().split(/\s+/).filter((w) => w.length >= 3 && w !== "songs" && w !== "hits");
+    for (const w of words) {
+      if (text.includes(w)) {
+        score += 2;
+        break;
+      }
+    }
+  }
+
+  if (recipe.yearMin || recipe.yearMax) {
+    const yr = song.releaseDate ? Number(String(song.releaseDate).slice(0, 4)) : 0;
+    if (yr > 0 && (!recipe.yearMin || yr >= recipe.yearMin) && (!recipe.yearMax || yr <= recipe.yearMax)) {
+      score += 3;
+    } else if (songMatchesEraRecipe(song, recipe)) {
+      score += 1.5;
+    }
+  }
+
+  if (song.source === "itunes") score += 0.5;
+  return score;
+}
+
+function enforceMaxConsecutiveArtist(songs, maxRun = 3) {
+  const pool = [...(songs || [])];
+  const result = [];
+  let lastArtist = "";
+  let runCount = 0;
+
+  while (pool.length > 0) {
+    let pickIdx = 0;
+    const firstArtist = normalizeSearchText(cleanArtistForLyrics(pool[0].artist) || pool[0].artist);
+    if (firstArtist && firstArtist === lastArtist && runCount >= maxRun) {
+      const altIdx = pool.findIndex((s) => {
+        const a = normalizeSearchText(cleanArtistForLyrics(s.artist) || s.artist);
+        return a !== lastArtist;
+      });
+      if (altIdx !== -1) {
+        pickIdx = altIdx;
+      }
+    }
+    const [picked] = pool.splice(pickIdx, 1);
+    const pickedArtist = normalizeSearchText(cleanArtistForLyrics(picked.artist) || picked.artist);
+    if (pickedArtist && pickedArtist === lastArtist) {
+      runCount += 1;
+    } else {
+      lastArtist = pickedArtist;
+      runCount = 1;
+    }
+    result.push(picked);
+  }
+  return result;
+}
+
+function filterAndRankBigPlaylist(rawSongs, recipe, effectiveLang, seedArtists) {
+  const seenIds = new Set();
+  const seenMeta = new Set();
+  const filtered = [];
+  const allowRemix = recipe.id === "dj";
+
+  for (const song of rawSongs || []) {
+    if (!song || !song.id || !song.title || !song.artist) continue;
+    if (song.language !== effectiveLang) continue;
+    if (shouldDropDubbedTrack(song.title, song.album, effectiveLang)) continue;
+    if (!allowRemix && isRemixSong(song)) continue;
+
+    const cleanTitle = normalizeSearchText(cleanTrackForLyrics(song.title, "") || song.title);
+    const primaryArtist = normalizeSearchText(cleanArtistForLyrics(song.artist) || song.artist);
+    const metaKey = `${cleanTitle}::${primaryArtist}`;
+    if (seenIds.has(song.id) || (metaKey !== "::" && seenMeta.has(metaKey))) continue;
+
+    seenIds.add(song.id);
+    if (metaKey !== "::") seenMeta.add(metaKey);
+    filtered.push(song);
+  }
+
+  let working = filtered;
+  if (recipe.yearMin || recipe.yearMax) {
+    const seedLower = seedArtists.map((a) => normalizeSearchText(a));
+    const eraMatched = working.filter((s) => {
+      if (songMatchesEraRecipe(s, recipe)) return true;
+      const art = normalizeSearchText(s.artist || "");
+      return seedLower.some((seed) => art.includes(seed));
+    });
+    if (eraMatched.length >= 6) {
+      working = eraMatched;
+    }
+  }
+
+  const seedArtistsLower = seedArtists.map((a) => normalizeSearchText(a)).filter(Boolean);
+  working.sort(
+    (a, b) =>
+      scoreMoodPlaylistSong(b, recipe, seedArtistsLower) -
+      scoreMoodPlaylistSong(a, recipe, seedArtistsLower)
+  );
+
+  return enforceMaxConsecutiveArtist(working, 3);
+}
+
+async function fetchBigMoodPlaylist(
+  recipe,
+  language = "Telugu",
+  { offset = 0, targetLimit = 100, onProgress = null } = {}
+) {
+  const effectiveLang = language !== "All" ? language : computeTasteProfile().topLanguage || "Telugu";
+  const cacheKey = `${PLAYLIST_CACHE_PREFIX}${recipe.id}:${effectiveLang}:${offset}:${targetLimit}`;
+  const cached = getMemoryOrStorageCache(cacheKey, ITUNES_CACHE_TTL_MS, true);
+  if (cached && cached.length > 0) {
+    if (typeof onProgress === "function") onProgress(cached);
+    return cached;
+  }
+
+  const countries = effectiveLang === "English" ? ["IN", "US"] : ["IN"];
+  const seedArtists = getSeedArtistsForLanguageAndRecipe(recipe, effectiveLang);
+  const pageIdx = Math.floor(offset / 100);
+  const rotatedArtists =
+    seedArtists.length > 0
+      ? seedArtists.slice(pageIdx * 6).concat(seedArtists.slice(0, pageIdx * 6))
+      : [];
+
+  const primaryMoodTerm = recipe.terms?.[0] || recipe.title.toLowerCase();
+  const shortMoodWord = primaryMoodTerm.split(/\s+/)[0] || primaryMoodTerm;
+
+  const querySpecs = [];
+  // 1. 4-5 "<language> <mood term>" variants
+  (recipe.terms || []).slice(0, 5).forEach((term) => {
+    countries.forEach((country) => {
+      querySpecs.push({
+        term: `${effectiveLang} ${term}`,
+        country,
+        limit: 50,
+        offset: pageIdx * 25,
+      });
+    });
+  });
+
+  // 2. For seed artists (from artists.js / era seeds), search "<artist> <mood term>" and "<artist>" alone
+  rotatedArtists.slice(0, 10).forEach((artist) => {
+    const primaryCountry = effectiveLang === "English" ? "US" : "IN";
+    querySpecs.push({
+      term: `${artist} ${shortMoodWord}`,
+      country: primaryCountry,
+      limit: 50,
+      offset: pageIdx * 25,
+    });
+    querySpecs.push({
+      term: artist,
+      country: primaryCountry,
+      limit: 50,
+      offset: pageIdx * 25,
+    });
+  });
+
+  const collected = [];
+  for (let i = 0; i < querySpecs.length; i += 6) {
+    const batch = querySpecs.slice(i, i + 6);
+    const settled = await Promise.allSettled(
+      batch.map((spec) =>
+        searchItunes(spec.term, {
+          country: spec.country,
+          filterLanguage: effectiveLang,
+          limit: spec.limit,
+          offset: spec.offset,
+          timeoutMs: SEARCH_TIMEOUT_MS,
+          logContext: `BigMood-${recipe.id}-${effectiveLang}`,
+        }).catch(() => [])
+      )
+    );
+
+    let batchAdded = 0;
+    settled.forEach((r) => {
+      if (r.status === "fulfilled" && Array.isArray(r.value) && r.value.length > 0) {
+        collected.push(...r.value);
+        batchAdded += r.value.length;
+      }
+    });
+
+    if (batchAdded > 0) {
+      const rankedSoFar = filterAndRankBigPlaylist(collected, recipe, effectiveLang, seedArtists).slice(
+        0,
+        targetLimit
+      );
+      if (rankedSoFar.length > 0 && typeof onProgress === "function") {
+        onProgress(rankedSoFar);
+      }
+      if (rankedSoFar.length >= targetLimit) {
+        setMemoryAndStorageCache(cacheKey, rankedSoFar);
+        return rankedSoFar;
+      }
+    }
+  }
+
+  const finalSongs = filterAndRankBigPlaylist(collected, recipe, effectiveLang, seedArtists).slice(
+    0,
+    targetLimit
+  );
+  if (finalSongs.length > 0) {
+    setMemoryAndStorageCache(cacheKey, finalSongs);
+  }
+  return finalSongs;
+}
+
 async function fetchMoodPlaylistTracks(
   recipe,
   language = "Telugu",
   { limit = 15, offset = 0 } = {}
 ) {
   const effectiveLang = language !== "All" ? language : computeTasteProfile().topLanguage || "Telugu";
+
+  // Reuse big playlist cache if already built for this mood + language
+  const bigCached = getMemoryOrStorageCache(
+    `${PLAYLIST_CACHE_PREFIX}${recipe.id}:${effectiveLang}:0:100`,
+    ITUNES_CACHE_TTL_MS,
+    true
+  );
+  if (bigCached && bigCached.length >= 4) {
+    return seededShuffleByKey(bigCached, `${recipe.id}:${recipe.title}:${effectiveLang}`).slice(0, limit);
+  }
+
   const country = getCountryForLanguage(effectiveLang);
   const queries = [];
   const pageIdx = Math.floor(offset / Math.max(1, limit));
 
-  if (recipe.id === "old-melody" && recipe.legendArtistsByLang) {
-    const legends = recipe.legendArtistsByLang[effectiveLang] || [];
-    if (legends.length > 0) {
-      // Rotate through legends across offset pages so all legends appear
-      const first = legends[(pageIdx * 2) % legends.length];
-      const second = legends[(pageIdx * 2 + 1) % legends.length];
-      queries.push(first);
-      if (second !== first) queries.push(second);
-    }
+  const eraArtists = recipe.eraArtistsByLang?.[effectiveLang] || [];
+  if (eraArtists.length > 0) {
+    const first = eraArtists[(pageIdx * 2) % eraArtists.length];
+    const second = eraArtists[(pageIdx * 2 + 1) % eraArtists.length];
+    queries.push(first);
+    if (second !== first) queries.push(second);
   }
   if (recipe.id === "folk" && effectiveLang === "Telugu") {
-    const folkPool = ["janapada", "Mangli", "Ram Miriyala", "Madhu Priya", "Rela Re Rela"];
+    const folkPool = ["janapada", "Mangli", "Ram Miriyala", "Madhu Priya"];
     queries.push(
       folkPool[(pageIdx * 2) % folkPool.length],
       folkPool[(pageIdx * 2 + 1) % folkPool.length]
     );
   } else {
-    recipe.terms.slice(0, offset > 0 ? 3 : 2).forEach((term) => {
+    (recipe.terms || []).slice(0, 2).forEach((term) => {
       queries.push(`${effectiveLang} ${term}`);
     });
   }
@@ -2316,79 +2656,60 @@ async function fetchMoodPlaylistTracks(
     }).catch(() => [])
   );
 
-  const deezerReqs = activeQueries.map((q) =>
-    searchDeezer(q, {
-      limit,
-      index: offset,
-      timeoutMs: SEARCH_TIMEOUT_MS,
-    })
-      .then((items) =>
-        items
-          .filter((item) => !shouldDropDubbedTrack(item.title, item.album, effectiveLang))
-          .map((item) => ({
-            ...item,
-            language: effectiveLang,
-          }))
-      )
-      .catch(() => [])
-  );
-
-  const settled = await Promise.allSettled([...itunesReqs, ...deezerReqs]);
-  let combined = interleaveSongs(
+  const settled = await Promise.allSettled(itunesReqs);
+  const rawCombined = interleaveSongs(
     settled.filter((r) => r.status === "fulfilled").map((r) => r.value || [])
   );
-
-  // Filter era by releaseDate when yearMin or yearMax specified
-  if (recipe.yearMin || recipe.yearMax) {
-    const eraFiltered = combined.filter((song) => {
-      const yr = song.releaseDate ? Number(String(song.releaseDate).slice(0, 4)) : 0;
-      if (yr === 0) return recipe.id === "old-melody" && song.source === "deezer";
-      if (recipe.yearMin && yr < recipe.yearMin) return false;
-      if (recipe.yearMax && yr > recipe.yearMax) return false;
-      return true;
-    });
-    if (eraFiltered.length > 0) {
-      combined = eraFiltered;
-    }
-  }
-
-  // Sort by releaseDate newest first if browsing eras or releases
-  if (recipe.yearMin || recipe.yearMax) {
-    combined.sort((a, b) => {
-      const ta = a.releaseDate ? Date.parse(a.releaseDate) || 0 : 0;
-      const tb = b.releaseDate ? Date.parse(b.releaseDate) || 0 : 0;
-      return tb - ta;
-    });
-  }
-
-  return combined;
+  const seedArtists = getSeedArtistsForLanguageAndRecipe(recipe, effectiveLang);
+  const ranked = filterAndRankBigPlaylist(rawCombined, recipe, effectiveLang, seedArtists);
+  return seededShuffleByKey(ranked, `${recipe.id}:${recipe.title}:${effectiveLang}`);
 }
 
-function renderCollageImages(containerEl, songs, size = 300) {
-  containerEl.innerHTML = "";
+function getUniqueCollageCovers(songs, size = 300, maxCovers = 4) {
   const covers = [];
-  const seen = new Set();
-  for (const s of songs || []) {
-    const url = getPrimaryCoverUrl(s, size);
-    if (url && !seen.has(url)) {
-      seen.add(url);
-      covers.push(url);
-      if (covers.length === 4) break;
-    }
-  }
+  const seenUrls = new Set();
+  const seenCollectionIds = new Set();
 
-  for (let i = 0; i < 4; i += 1) {
-    const url = covers[i % (covers.length || 1)];
-    if (url) {
-      const img = document.createElement("img");
-      attachLazyFadeImg(img, url, { alt: "" });
-      containerEl.appendChild(img);
-    } else {
+  for (const s of songs || []) {
+    if (!s) continue;
+    const colId = s.collectionId ? String(s.collectionId) : "";
+    if (colId && seenCollectionIds.has(colId)) continue;
+
+    const url = getPrimaryCoverUrl(s, size);
+    if (!url) continue;
+    const normUrl = url.replace(/\/\d+x\d+(bb)?/i, "");
+    if (seenUrls.has(url) || seenUrls.has(normUrl)) continue;
+
+    if (colId) seenCollectionIds.add(colId);
+    seenUrls.add(url);
+    seenUrls.add(normUrl);
+    covers.push(url);
+    if (covers.length === maxCovers) break;
+  }
+  return covers;
+}
+
+function renderCollageImages(containerEl, songs, size = 300, seedKey = "") {
+  containerEl.innerHTML = "";
+  const orderedSongs = seedKey ? seededShuffleByKey(songs, seedKey) : songs;
+  const covers = getUniqueCollageCovers(orderedSongs, size, 4);
+
+  if (covers.length === 0) {
+    containerEl.dataset.collageCount = "4";
+    for (let i = 0; i < 4; i += 1) {
       const cell = document.createElement("div");
       cell.className = "mood-collage-cell-fallback";
       containerEl.appendChild(cell);
     }
+    return;
   }
+
+  containerEl.dataset.collageCount = String(covers.length);
+  covers.forEach((url) => {
+    const img = document.createElement("img");
+    attachLazyFadeImg(img, url, { alt: "" });
+    containerEl.appendChild(img);
+  });
 }
 
 function renderMoodCardsRowInto(section, recipes, lang, songsMap = {}) {
@@ -2406,7 +2727,7 @@ function renderMoodCardsRowInto(section, recipes, lang, songsMap = {}) {
 
     const collage = document.createElement("div");
     collage.className = "mood-collage";
-    renderCollageImages(collage, songsMap[recipe.id] || [], 300);
+    renderCollageImages(collage, songsMap[recipe.id] || [], 300, `${recipe.id}:${recipe.title}:${lang}`);
 
     const fade = document.createElement("div");
     fade.className = "mood-card-fade";
@@ -2462,7 +2783,7 @@ async function openMoodPlaylistPage(recipeId, language = "Telugu", { fromRestore
 
 async function loadMorePlaylistTracks() {
   if (!state.playlistPageState.recipe) return;
-  state.playlistPageState.offset += 15;
+  state.playlistPageState.offset += 100;
   dom.playlistLoadMoreBtn.disabled = true;
   dom.playlistLoadMoreBtn.textContent = "Loading...";
   try {
@@ -2475,26 +2796,44 @@ async function loadMorePlaylistTracks() {
 
 async function loadPlaylistPageBatch(token, { append = false } = {}) {
   const { recipe, language, offset } = state.playlistPageState;
-  try {
-    const batch = await fetchMoodPlaylistTracks(recipe, language, {
-      limit: 15,
-      offset,
-    });
-    if (token !== state.playlistPageState.token) return;
+  const effectiveLang = language !== "All" ? language : computeTasteProfile().topLanguage || "Telugu";
 
+  const applySongs = (batch) => {
+    if (token !== state.playlistPageState.token) return;
     const merged = append
       ? interleaveSongs([state.playlistPageState.songs, batch])
       : batch;
-    const added = merged.length - state.playlistPageState.songs.length;
-
     state.playlistPageState.songs = merged;
-    renderCollageImages(dom.playlistCollage, merged, 300);
+    dom.playlistPageSub.textContent = `${effectiveLang} • ${recipe.sub} • ${merged.length} songs`;
+    renderCollageImages(
+      dom.playlistCollage,
+      merged,
+      300,
+      `${recipe.id}:${recipe.title}:${effectiveLang}`
+    );
     renderAlbumTrackList(dom.playlistTracksList, merged, { sequentialNumbers: true });
     dom.playlistEmpty.hidden = merged.length > 0;
+  };
+
+  try {
+    const prevLen = state.playlistPageState.songs.length;
+    const batch = await fetchBigMoodPlaylist(recipe, language, {
+      offset,
+      targetLimit: 100,
+      onProgress: (partialBatch) => {
+        if (!append || partialBatch.length > 0) {
+          applySongs(partialBatch);
+        }
+      },
+    });
+    if (token !== state.playlistPageState.token) return;
+
+    applySongs(batch);
+    const added = state.playlistPageState.songs.length - prevLen;
     dom.playlistLoadMoreWrap.hidden = batch.length === 0 || (append && added === 0);
   } catch (err) {
     if (token !== state.playlistPageState.token) return;
-    if (!append) {
+    if (!append && state.playlistPageState.songs.length === 0) {
       dom.playlistTracksList.innerHTML = "";
       dom.playlistEmpty.hidden = false;
     }
@@ -2652,12 +2991,8 @@ function buildHomeDescriptors(chipLang) {
       loader: async () => {
         const collected = [];
         if (lastPlay.collectionId) {
-          const albRes = await lookupItunesCached({
-            id: lastPlay.collectionId,
-            entity: "song",
-          }).catch(() => []);
+          const albRes = await lookupItunesAlbumFull(lastPlay.collectionId).catch(() => []);
           albRes
-            .slice(1)
             .filter((r) => r.wrapperType === "track" && r.trackId && String(r.trackId) !== lastPlay.id)
             .forEach((r) => collected.push(mapItunesRawTrack(r, lastPlay.language)));
         }
@@ -3736,6 +4071,7 @@ function mapItunesRawTrack(item, defaultLang = "Telugu") {
     id: String(item.trackId),
     artistId: item.artistId ? String(item.artistId) : "",
     collectionId: item.collectionId ? String(item.collectionId) : "",
+    discNumber: Number(item.discNumber) || 1,
     trackNumber: Number(item.trackNumber) || 0,
     title: item.trackName || "Untitled",
     artist: item.artistName || "Unknown Artist",
@@ -4103,7 +4439,9 @@ async function openArtistPage(params, { fromRestore = false } = {}) {
     const dzList = Array.isArray(dzSearchRes?.data) ? dzSearchRes.data : [];
     const normTarget = normalizeSearchText(artistName);
     const dzMatch =
-      dzList.find((a) => normalizeSearchText(a.name) === normTarget) || dzList[0] || null;
+      dzList.find((a) => normalizeSearchText(a.name) === normTarget) ||
+      dzList.find((a) => isMatchingArtistName(artistName, a.name)) ||
+      null;
 
     if (!deezerArtistId && dzMatch?.id) {
       deezerArtistId = String(dzMatch.id);
@@ -4133,13 +4471,17 @@ async function openArtistPage(params, { fromRestore = false } = {}) {
     updateArtistFollowButton();
 
     // Fetch Popular songs, Albums, and Related artists in parallel
-    const [itSongsRes, itAlbumsRes, dzTopRes, dzAlbumsRes, dzRelatedRes] = await Promise.all([
-      artistId ? lookupItunesCached({ id: artistId, entity: "song", limit: 25 }).catch(() => []) : Promise.resolve([]),
-      artistId ? lookupItunesCached({ id: artistId, entity: "album", limit: 50 }).catch(() => []) : Promise.resolve([]),
+    const [itSongsRes, itAlbumsResIn, itAlbumsResFallback, dzTopRes, dzAlbumsRes, dzRelatedRes] = await Promise.all([
+      artistId ? lookupItunesCached({ id: artistId, entity: "song", country, limit: 25 }).catch(() => []) : Promise.resolve([]),
+      artistId ? lookupItunesCached({ id: artistId, entity: "album", country, limit: 50 }).catch(() => []) : Promise.resolve([]),
+      artistId && country !== "US" ? lookupItunesCached({ id: artistId, entity: "album", limit: 50 }).catch(() => []) : Promise.resolve([]),
       deezerArtistId ? deezerJsonpCached(`/artist/${deezerArtistId}/top?limit=10`).catch(() => null) : Promise.resolve(null),
       deezerArtistId ? deezerJsonpCached(`/artist/${deezerArtistId}/albums?limit=50`).catch(() => null) : Promise.resolve(null),
       deezerArtistId ? deezerJsonpCached(`/artist/${deezerArtistId}/related`).catch(() => null) : Promise.resolve(null),
     ]);
+    const itAlbumsRes = itAlbumsResIn.filter((r) => r.wrapperType === "collection").length > 0
+      ? itAlbumsResIn
+      : itAlbumsResFallback;
 
     if (token !== state.artistPageState.token) return;
 
@@ -4216,6 +4558,35 @@ function closeArtistSheet() {
   }
 }
 
+function getCachedAlbumTracklist(cacheKey) {
+  return getMemoryOrStorageCache(`${ALBUM_CACHE_PREFIX}${cacheKey}`, ALBUM_CACHE_TTL_MS, false);
+}
+
+function setCachedAlbumTracklist(cacheKey, data) {
+  setMemoryAndStorageCache(`${ALBUM_CACHE_PREFIX}${cacheKey}`, data);
+}
+
+async function lookupItunesAlbumFull(collectionId) {
+  const attempts = [
+    { id: collectionId, entity: "song", country: "IN", limit: "200" },
+    { id: collectionId, entity: "song", country: "US", limit: "200" },
+    { id: collectionId, entity: "song", limit: "200" },
+  ];
+
+  let bestResults = [];
+  for (const paramsObj of attempts) {
+    const res = await lookupItunesCached(paramsObj).catch(() => []);
+    const trackCount = res.filter((r) => r.wrapperType === "track" && r.trackId).length;
+    if (trackCount > bestResults.filter((r) => r.wrapperType === "track" && r.trackId).length) {
+      bestResults = res;
+    }
+    if (trackCount >= 2) {
+      return res;
+    }
+  }
+  return bestResults;
+}
+
 async function openAlbumPage(params, { fromRestore = false } = {}) {
   const albumTitle = (params?.title || "Album").trim();
   const artistName = (params?.artist || "Artist").trim();
@@ -4254,6 +4625,29 @@ async function openAlbumPage(params, { fromRestore = false } = {}) {
   bindCoverElement(dom.albumCoverImg, dom.albumCoverWrap, baseAlbum, { size: 600 });
   updateAlbumSaveButton();
 
+  const cacheKey = collectionId
+    ? `col:${collectionId}`
+    : deezerAlbumId
+      ? `dz:${deezerAlbumId}`
+      : `q:${normalizeSearchText(`${albumTitle}::${artistName}`)}`;
+
+  const cachedAlbum = getCachedAlbumTracklist(cacheKey);
+  if (cachedAlbum && Array.isArray(cachedAlbum.tracks) && cachedAlbum.tracks.length > 0) {
+    const resolvedMeta = { ...baseAlbum, ...cachedAlbum.meta };
+    const tracks = cachedAlbum.tracks;
+    resolvedMeta.trackCount = tracks.length;
+    state.albumPageState.album = resolvedMeta;
+    state.albumPageState.tracks = tracks;
+    dom.albumPageTitle.textContent = resolvedMeta.title;
+    dom.albumArtistBtn.textContent = resolvedMeta.artist;
+    const metaParts = [resolvedMeta.year, `${tracks.length} songs`].filter(Boolean);
+    dom.albumPageMeta.textContent = metaParts.join(" • ");
+    bindCoverElement(dom.albumCoverImg, dom.albumCoverWrap, resolvedMeta, { size: 600 });
+    updateAlbumSaveButton();
+    renderAlbumTrackList(dom.albumTracksList, tracks);
+    return;
+  }
+
   dom.albumTracksList.innerHTML = createTrackSkeletonsMarkup(6);
 
   try {
@@ -4281,13 +4675,16 @@ async function openAlbumPage(params, { fromRestore = false } = {}) {
 
     let tracks = [];
     let resolvedMeta = { ...baseAlbum, collectionId, deezerAlbumId };
+    const langGuess = guessArtistLanguage(resolvedMeta.artist);
 
     if (collectionId) {
-      const results = await lookupItunesCached({ id: collectionId, entity: "song" }).catch(() => []);
+      const results = await lookupItunesAlbumFull(collectionId);
       if (token !== state.albumPageState.token) return;
 
       if (results.length > 0) {
-        const albumHeader = results[0]?.wrapperType === "collection" ? results[0] : results.find((r) => r.wrapperType === "collection");
+        const albumHeader =
+          results.find((r) => r.wrapperType === "collection") ||
+          (results[0]?.wrapperType !== "track" ? results[0] : null);
         if (albumHeader) {
           const itArt = (albumHeader.artworkUrl100 || "").replace("100x100", "600x600");
           resolvedMeta = {
@@ -4304,50 +4701,74 @@ async function openAlbumPage(params, { fromRestore = false } = {}) {
           };
         }
 
-        // Skip the first result (the album itself) and keep tracks
+        // Keep only results with wrapperType === "track" (skip album entry), sorted by discNumber & trackNumber
         tracks = results
-          .slice(1)
           .filter((r) => r.wrapperType === "track" && r.trackId)
-          .sort((a, b) => (Number(a.trackNumber) || 0) - (Number(b.trackNumber) || 0))
-          .map((r) => mapItunesRawTrack(r));
+          .sort(
+            (a, b) =>
+              (Number(a.discNumber) || 1) - (Number(b.discNumber) || 1) ||
+              (Number(a.trackNumber) || 0) - (Number(b.trackNumber) || 0)
+          )
+          .map((r) => mapItunesRawTrack(r, langGuess));
       }
     }
 
-    if (tracks.length === 0 && deezerAlbumId) {
-      const [dzAlbumObj, dzTracksRes] = await Promise.all([
-        deezerJsonpCached(`/album/${deezerAlbumId}`).catch(() => null),
-        deezerJsonpCached(`/album/${deezerAlbumId}/tracks`).catch(() => null),
-      ]);
-      if (token !== state.albumPageState.token) return;
-
-      if (dzAlbumObj) {
-        const coverXl = dzAlbumObj.cover_xl || "";
-        const coverBig = dzAlbumObj.cover_big || "";
-        resolvedMeta = {
-          ...resolvedMeta,
-          id: `dz_alb_${deezerAlbumId}`,
-          deezerAlbumId,
-          title: dzAlbumObj.title || resolvedMeta.title,
-          artist: dzAlbumObj.artist?.name || resolvedMeta.artist,
-          deezerArtwork: coverXl || resolvedMeta.deezerArtwork,
-          coverBig: coverBig || resolvedMeta.coverBig,
-          artwork: resolvedMeta.itunesArtwork || coverXl || coverBig || resolvedMeta.artwork,
-          year: dzAlbumObj.release_date ? String(dzAlbumObj.release_date).slice(0, 4) : resolvedMeta.year,
-          trackCount: Number(dzAlbumObj.nb_tracks) || resolvedMeta.trackCount,
-        };
+    // If iTunes returned fewer than 2 tracks, search Deezer /search/album and fetch /album/<id>/tracks?limit=100
+    if (tracks.length < 2) {
+      if (!deezerAlbumId) {
+        const dzQuery = `${resolvedMeta.title} ${resolvedMeta.artist}`.trim();
+        const dzAlbSearch = await deezerJsonpCached(
+          `/search/album?q=${encodeURIComponent(dzQuery)}&limit=5`
+        ).catch(() => null);
+        if (token !== state.albumPageState.token) return;
+        const firstDz = Array.isArray(dzAlbSearch?.data) ? dzAlbSearch.data[0] : null;
+        if (firstDz?.id) {
+          deezerAlbumId = String(firstDz.id);
+        }
       }
 
-      const rawDzTracks = Array.isArray(dzTracksRes?.data)
-        ? dzTracksRes.data
-        : Array.isArray(dzAlbumObj?.tracks?.data)
-          ? dzAlbumObj.tracks.data
-          : [];
-      tracks = rawDzTracks.map((t) => mapDeezerRawTrack(t, resolvedMeta));
+      if (deezerAlbumId) {
+        const [dzAlbumObj, dzTracksRes] = await Promise.all([
+          deezerJsonpCached(`/album/${deezerAlbumId}`).catch(() => null),
+          deezerJsonpCached(`/album/${deezerAlbumId}/tracks?limit=100`).catch(() => null),
+        ]);
+        if (token !== state.albumPageState.token) return;
+
+        if (dzAlbumObj) {
+          const coverXl = dzAlbumObj.cover_xl || "";
+          const coverBig = dzAlbumObj.cover_big || "";
+          resolvedMeta = {
+            ...resolvedMeta,
+            deezerAlbumId,
+            title: resolvedMeta.title || dzAlbumObj.title,
+            artist: resolvedMeta.artist || dzAlbumObj.artist?.name,
+            deezerArtwork: coverXl || resolvedMeta.deezerArtwork,
+            coverBig: coverBig || resolvedMeta.coverBig,
+            artwork: resolvedMeta.itunesArtwork || coverXl || coverBig || resolvedMeta.artwork,
+            year: resolvedMeta.year || (dzAlbumObj.release_date ? String(dzAlbumObj.release_date).slice(0, 4) : ""),
+            trackCount: Number(dzAlbumObj.nb_tracks) || resolvedMeta.trackCount,
+          };
+        }
+
+        const rawDzTracks = Array.isArray(dzTracksRes?.data)
+          ? dzTracksRes.data
+          : Array.isArray(dzAlbumObj?.tracks?.data)
+            ? dzAlbumObj.tracks.data
+            : [];
+        const dzTracks = rawDzTracks.map((t) => mapDeezerRawTrack(t, resolvedMeta, langGuess));
+        if (dzTracks.length > tracks.length) {
+          tracks = dzTracks;
+        }
+      }
     }
 
     resolvedMeta.trackCount = tracks.length || resolvedMeta.trackCount;
     state.albumPageState.album = resolvedMeta;
     state.albumPageState.tracks = tracks;
+
+    if (tracks.length > 0) {
+      setCachedAlbumTracklist(cacheKey, { meta: resolvedMeta, tracks });
+    }
 
     dom.albumPageTitle.textContent = resolvedMeta.title;
     dom.albumArtistBtn.textContent = resolvedMeta.artist;
@@ -4385,9 +4806,6 @@ function renderAlbumTrackList(container, tracks, { sequentialNumbers = false } =
       row.classList.add("is-playing");
     }
 
-    const trigger = document.createElement("div");
-    trigger.className = "track-row-trigger";
-
     const numEl = document.createElement("span");
     numEl.className = "album-track-num";
     numEl.textContent = String(sequentialNumbers ? index + 1 : song.trackNumber || index + 1);
@@ -4401,6 +4819,9 @@ function renderAlbumTrackList(container, tracks, { sequentialNumbers = false } =
     titleBtn.textContent = song.title;
     titleBtn.addEventListener("click", () => playFromList(tracks, index));
 
+    const sub = document.createElement("div");
+    sub.className = "track-row-sub";
+
     const artistBtn = document.createElement("button");
     artistBtn.type = "button";
     artistBtn.className = "meta-link-btn";
@@ -4410,23 +4831,24 @@ function renderAlbumTrackList(container, tracks, { sequentialNumbers = false } =
       openArtistPage({
         name: cleanArtistForLyrics(song.artist) || song.artist,
         artistId: song.artistId || "",
+        language: song.language,
       });
     });
 
-    meta.append(titleBtn, artistBtn);
+    sub.appendChild(artistBtn);
+    meta.append(titleBtn, sub);
 
     const durEl = document.createElement("span");
     durEl.className = "album-track-duration";
     durEl.textContent = song.durationMs > 0 ? formatTime(song.durationMs / 1000) : "";
 
-    trigger.append(numEl, meta, durEl);
     row.addEventListener("click", (event) => {
       if (event.target.closest("button")) return;
       playFromList(tracks, index);
     });
 
     const favBtn = createCardFavButton(song, "list-fav-btn");
-    row.append(trigger, favBtn);
+    row.append(numEl, meta, durEl, favBtn);
     fragment.appendChild(row);
   });
 
@@ -5909,14 +6331,11 @@ function renderTrackList(container, songs) {
 
   songs.forEach((song, index) => {
     const row = document.createElement("article");
-    row.className = "track-row";
+    row.className = "track-row has-art";
     row.dataset.songId = song.id;
     if (state.currentSong?.id === song.id) {
       row.classList.add("is-playing");
     }
-
-    const trigger = document.createElement("div");
-    trigger.className = "track-row-trigger";
 
     const artWrap = document.createElement("span");
     artWrap.className = "track-row-art-wrap";
@@ -5978,14 +6397,21 @@ function renderTrackList(container, songs) {
     }
 
     meta.append(titleBtn, sub);
-    trigger.append(artWrap, meta);
+
+    const endWrap = document.createElement("div");
+    endWrap.className = "track-row-end";
 
     if (song.isYouTubeDirect && song.showYtBadge !== false) {
       const badge = document.createElement("span");
       badge.className = "yt-badge";
       badge.textContent = "YouTube";
-      trigger.appendChild(badge);
+      endWrap.appendChild(badge);
     }
+
+    const durEl = document.createElement("span");
+    durEl.className = "album-track-duration";
+    durEl.textContent = song.durationMs > 0 ? formatTime(song.durationMs / 1000) : "";
+    endWrap.appendChild(durEl);
 
     row.addEventListener("click", (event) => {
       if (event.target.closest("button")) return;
@@ -5993,7 +6419,7 @@ function renderTrackList(container, songs) {
     });
 
     const favBtn = createCardFavButton(song, "list-fav-btn");
-    row.append(trigger, favBtn);
+    row.append(artWrap, meta, endWrap, favBtn);
     fragment.appendChild(row);
   });
 
@@ -7220,8 +7646,9 @@ function setNowPlayingMode(mode, { persist = true } = {}) {
   if (dom.lyricsToolbar) dom.lyricsToolbar.hidden = !ENABLE_LYRICS;
   if (dom.lyricsScrollContainer) dom.lyricsScrollContainer.hidden = !ENABLE_LYRICS;
   if (dom.lyricsGoogleCard) dom.lyricsGoogleCard.hidden = ENABLE_LYRICS;
-  if (!ENABLE_LYRICS && dom.lyricsRetryForm) {
-    dom.lyricsRetryForm.hidden = true;
+  if (!ENABLE_LYRICS) {
+    if (dom.lyricsRetryForm) dom.lyricsRetryForm.hidden = true;
+    if (dom.lyricsPasteForm) dom.lyricsPasteForm.hidden = true;
   }
 
   if (!ENABLE_LYRICS) {
@@ -7354,6 +7781,8 @@ function resetLyricsState(song) {
   dom.retryTrackInput.value = trackName;
   dom.retryArtistInput.value = artistName;
   dom.lyricsRetryForm.hidden = true;
+  if (dom.lyricsPasteForm) dom.lyricsPasteForm.hidden = true;
+  if (dom.lyricsPasteInput) dom.lyricsPasteInput.value = "";
   dom.lyricsStatusLabel.textContent = "Tap Lyrics to load";
   dom.lyricsContent.innerHTML = "";
 }
@@ -7682,6 +8111,38 @@ function spawnLyricRipple(btn, event) {
   setTimeout(() => ripple.remove(), 520);
 }
 
+function applyPastedLyrics(song, rawText) {
+  if (!song || !rawText) return;
+  const parsed = parseLrcLyrics(rawText);
+  const candidate =
+    parsed.length > 0
+      ? {
+          id: `paste_${Date.now()}`,
+          trackName: song.title,
+          duration: getTargetVideoDuration(song) || 0,
+          syncedLyrics: rawText,
+          plainLyrics: "",
+        }
+      : {
+          id: `paste_${Date.now()}`,
+          trackName: song.title,
+          duration: getTargetVideoDuration(song) || 0,
+          syncedLyrics: "",
+          plainLyrics: rawText,
+        };
+
+  const list = [candidate];
+  state.lyrics.rawCandidates = list;
+  try {
+    localStorage.setItem(`${LYRICS_CACHE_PREFIX}${song.id}`, JSON.stringify(list));
+  } catch {
+    // Ignore storage quota errors
+  }
+  if (dom.lyricsPasteForm) dom.lyricsPasteForm.hidden = true;
+  selectAndRenderLyrics(list, song);
+  showToast("Lyrics applied");
+}
+
 function showUnavailableLyrics(message = "Lyrics not available for this song") {
   stopLyricsPolling();
   state.lyrics.status = "empty";
@@ -7689,7 +8150,28 @@ function showUnavailableLyrics(message = "Lyrics not available for this song") {
   dom.lyricsTimingNote.hidden = true;
   dom.lyricsStatusLabel.textContent = "No lyrics found";
   dom.lyricsRetryForm.hidden = false;
-  dom.lyricsContent.innerHTML = `<div class="lyrics-empty-msg">${message}</div>`;
+  if (dom.lyricsPasteForm) dom.lyricsPasteForm.hidden = true;
+
+  const song = state.currentSong;
+  const googleQuery = song
+    ? `${song.title || ""} ${song.artist || ""} lyrics`.replace(/\s+/g, " ").trim()
+    : "lyrics";
+  const googleUrl = `https://www.google.com/search?q=${encodeURIComponent(googleQuery)}`;
+
+  dom.lyricsContent.innerHTML = "";
+  const box = document.createElement("div");
+  box.className = "lyrics-empty-msg";
+  const text = document.createElement("p");
+  text.className = "muted-copy";
+  text.textContent = message;
+  const btn = document.createElement("a");
+  btn.className = "accent-pill-btn";
+  btn.href = googleUrl;
+  btn.target = "_blank";
+  btn.rel = "noopener";
+  btn.textContent = "Search lyrics on Google";
+  box.append(text, btn);
+  dom.lyricsContent.appendChild(box);
 }
 
 function startLyricsPolling() {

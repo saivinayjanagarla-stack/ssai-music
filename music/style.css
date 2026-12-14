@@ -387,6 +387,7 @@ html.splash-active .main-scroll {
   display: flex;
   flex-direction: column;
   width: 100%;
+  min-width: 0;
   height: auto;
   text-align: left;
 }
@@ -461,13 +462,14 @@ html.splash-active .main-scroll {
 
 .card-title {
   margin: 0 0 3px;
-  font-size: 0.82rem;
+  width: 100%;
+  min-width: 0;
+  font-size: 0.86rem;
   font-weight: 700;
   line-height: 1.28;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
+  white-space: nowrap;
   overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .card-artist {
@@ -1049,14 +1051,27 @@ html.splash-done .splash-screen {
 }
 
 .track-row {
-  display: flex;
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) auto 40px;
   align-items: center;
   gap: 10px;
+  min-height: 64px;
   padding: 8px 10px;
   border-radius: 20px;
   background: var(--glass-bg);
   border: 1px solid var(--glass-border);
+  cursor: pointer;
   transition: border-color 0.18s ease, background-color 0.18s ease;
+}
+
+.track-row.has-art {
+  grid-template-columns: 48px minmax(0, 1fr) auto 40px;
+}
+
+.track-row.track-skeleton-row {
+  display: grid;
+  grid-template-columns: 1fr;
+  place-items: center;
 }
 
 .track-row.is-playing {
@@ -1064,22 +1079,12 @@ html.splash-done .splash-screen {
   background: rgba(240, 80, 138, 0.18);
 }
 
-.track-row-trigger {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 11px;
-  text-align: left;
-}
-
 .track-row-art-wrap {
   position: relative;
-  width: 52px;
-  height: 52px;
-  border-radius: 13px;
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
   overflow: hidden;
-  flex-shrink: 0;
   background: linear-gradient(135deg, rgba(240, 80, 138, 0.2), rgba(109, 40, 217, 0.26));
 }
 
@@ -1093,15 +1098,21 @@ html.splash-done .splash-screen {
 
 .track-row-meta {
   min-width: 0;
-  flex: 1;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
 }
 
 .track-row-title-btn {
   display: block;
   width: 100%;
+  min-width: 0;
   text-align: left;
-  margin: 0 0 2px;
-  font-size: 0.86rem;
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.25;
   font-weight: 700;
   white-space: nowrap;
   overflow: hidden;
@@ -1113,7 +1124,8 @@ html.splash-done .splash-screen {
   align-items: center;
   gap: 5px;
   min-width: 0;
-  font-size: 0.74rem;
+  font-size: 14px;
+  line-height: 1.25;
   color: var(--text-soft);
   overflow: hidden;
 }
@@ -1122,7 +1134,7 @@ html.splash-done .splash-screen {
   min-width: 0;
   text-align: left;
   color: var(--text-soft);
-  font-size: inherit;
+  font-size: 14px;
   font-weight: 500;
   white-space: nowrap;
   overflow: hidden;
@@ -1144,9 +1156,10 @@ html.splash-done .splash-screen {
 .card-artist-btn {
   display: block;
   width: 100%;
+  min-width: 0;
   text-align: left;
   margin: 0;
-  font-size: 0.72rem;
+  font-size: 0.74rem;
   color: var(--text-soft);
   white-space: nowrap;
   overflow: hidden;
@@ -1161,7 +1174,7 @@ html.splash-done .splash-screen {
 
 .track-row-title {
   margin: 0 0 2px;
-  font-size: 0.86rem;
+  font-size: 16px;
   font-weight: 700;
   white-space: nowrap;
   overflow: hidden;
@@ -1170,7 +1183,7 @@ html.splash-done .splash-screen {
 
 .track-row-artist {
   margin: 0;
-  font-size: 0.74rem;
+  font-size: 14px;
   color: var(--text-soft);
   white-space: nowrap;
   overflow: hidden;
@@ -1178,13 +1191,13 @@ html.splash-done .splash-screen {
 }
 
 .list-fav-btn {
-  width: 34px;
-  height: 34px;
+  width: 40px;
+  height: 40px;
   border-radius: 50%;
   display: grid;
   place-items: center;
   color: var(--text-soft);
-  flex-shrink: 0;
+  justify-self: end;
 }
 
 /* Library Switch */
@@ -1420,12 +1433,11 @@ html.splash-done .splash-screen {
 }
 
 .album-track-num {
-  width: 24px;
+  width: 32px;
   text-align: center;
-  font-size: 0.78rem;
+  font-size: 0.82rem;
   font-weight: 700;
   color: var(--text-dim);
-  flex-shrink: 0;
   font-variant-numeric: tabular-nums;
 }
 
@@ -1433,11 +1445,21 @@ html.splash-done .splash-screen {
   color: #ff85b3;
 }
 
+.track-row-end {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  min-width: 38px;
+}
+
 .album-track-duration {
-  font-size: 0.72rem;
+  min-width: 36px;
+  text-align: right;
+  font-size: 0.76rem;
   font-weight: 600;
   color: var(--text-dim);
-  flex-shrink: 0;
+  white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
 
@@ -1800,7 +1822,9 @@ html.splash-done .splash-screen {
 }
 
 .mini-meta {
+  flex: 1;
   min-width: 0;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
 }
@@ -1913,6 +1937,29 @@ html.splash-done .splash-screen {
   overflow: hidden;
   background: rgba(0, 0, 0, 0.24);
   box-shadow: 0 6px 16px rgba(0, 0, 0, 0.35);
+}
+
+.mood-collage[data-collage-count="1"],
+.playlist-big-collage[data-collage-count="1"] {
+  grid-template-columns: 1fr;
+  grid-template-rows: 1fr;
+}
+
+.mood-collage[data-collage-count="2"],
+.playlist-big-collage[data-collage-count="2"] {
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: 1fr;
+}
+
+.mood-collage[data-collage-count="3"],
+.playlist-big-collage[data-collage-count="3"] {
+  grid-template-columns: 1.25fr 1fr;
+  grid-template-rows: 1fr 1fr;
+}
+
+.mood-collage[data-collage-count="3"] > img:first-child,
+.playlist-big-collage[data-collage-count="3"] > img:first-child {
+  grid-row: 1 / 3;
 }
 
 .mood-collage img {
@@ -2321,8 +2368,13 @@ html.splash-done .splash-screen {
   border-radius: 24px;
   background: rgba(20, 6, 24, 0.48);
   border: 1px solid rgba(255, 255, 255, 0.12);
-  padding: 12px 12px 0;
-  overflow: hidden;
+  padding: 12px 12px 8px;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.np-lyrics-view::-webkit-scrollbar {
+  display: none;
 }
 
 .lyrics-blobs {
@@ -2432,19 +2484,22 @@ html.splash-done .splash-screen {
 .np-lyrics-view[hidden],
 .lyrics-toolbar[hidden],
 .lyrics-scroll-container[hidden],
+.lyrics-paste-form[hidden],
 .lyrics-google-card[hidden] {
   display: none;
 }
 
 .lyrics-google-card {
-  flex: 1;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 12px;
   text-align: center;
-  padding: 18px 14px;
+  padding: 14px;
 }
 
 .lyrics-google-card .accent-pill-btn {
@@ -2452,6 +2507,7 @@ html.splash-done .splash-screen {
   align-items: center;
   justify-content: center;
   text-decoration: none;
+  flex-shrink: 0;
 }
 
 .lyrics-toolbar {
@@ -2560,8 +2616,37 @@ html.splash-done .splash-screen {
   outline: none;
 }
 
-.lyrics-retry-form input:focus {
+.lyrics-retry-form input:focus,
+.lyrics-paste-form textarea:focus {
   border-color: #f0508a;
+}
+
+.lyrics-paste-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  flex-shrink: 0;
+}
+
+.lyrics-paste-form textarea {
+  width: 100%;
+  min-width: 0;
+  padding: 8px 12px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.08);
+  font-size: 0.78rem;
+  font-family: inherit;
+  color: #fff;
+  resize: vertical;
+  outline: none;
+}
+
+.lyrics-paste-actions {
+  display: flex;
+  justify-content: flex-end;
 }
 
 .lyrics-scroll-container {
@@ -2743,10 +2828,21 @@ html.splash-done .splash-screen {
 }
 
 .lyrics-empty-msg {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
   text-align: center;
-  padding: 28px 10px;
+  padding: 20px 10px;
   color: var(--text-soft);
   font-size: 0.86rem;
+}
+
+.lyrics-empty-msg .accent-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
 }
 
 /* Now Playing Footer Controls */
@@ -2783,13 +2879,14 @@ html.splash-done .splash-screen {
 .np-sub-links {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
   overflow: hidden;
 }
 
 .np-link-btn {
   margin: 0;
+  min-width: 0;
   font-size: 0.8rem;
   color: var(--text-soft);
   white-space: nowrap;
@@ -2806,6 +2903,7 @@ html.splash-done .splash-screen {
 
 .np-album {
   color: var(--text-dim);
+  flex: 1 1 0;
 }
 
 .np-album::before {
@@ -2814,6 +2912,7 @@ html.splash-done .splash-screen {
 
 .np-artist {
   margin: 0;
+  max-width: 58%;
   font-size: 0.8rem;
   color: var(--text-soft);
   white-space: nowrap;

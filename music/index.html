@@ -669,6 +669,9 @@
                   <span id="offset-value-label" class="offset-val">0.0s</span>
                   <button id="offset-plus-btn" type="button" class="offset-btn" title="Shift lyrics later by 0.5s">+0.5s</button>
                 </div>
+                <button id="lyrics-paste-toggle" type="button" class="outline-pill-btn tiny-btn">
+                  Paste lyrics
+                </button>
                 <button id="lyrics-edit-toggle" type="button" class="outline-pill-btn tiny-btn">
                   Edit &amp; retry
                 </button>
@@ -683,12 +686,25 @@
               <button type="submit" class="accent-pill-btn">Search again</button>
             </form>
 
+            <form id="lyrics-paste-form" class="lyrics-paste-form" hidden>
+              <textarea
+                id="lyrics-paste-input"
+                rows="4"
+                placeholder="Paste LRC ([mm:ss.xx] ...) or plain lyrics here..."
+                aria-label="Paste lyrics"
+                required
+              ></textarea>
+              <div class="lyrics-paste-actions">
+                <button type="submit" class="accent-pill-btn">Apply lyrics</button>
+              </div>
+            </form>
+
             <div id="lyrics-scroll-container" class="lyrics-scroll-container">
               <div id="lyrics-content" class="lyrics-content"></div>
             </div>
 
             <div id="lyrics-google-card" class="lyrics-google-card" hidden>
-              <p class="muted-copy">Look up full lyrics on Google Search in a new tab.</p>
+              <p id="lyrics-google-msg" class="muted-copy">Look up full lyrics on Google Search in a new tab.</p>
               <a
                 id="lyrics-google-btn"
                 class="accent-pill-btn"
