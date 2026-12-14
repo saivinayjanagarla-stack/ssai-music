@@ -25,6 +25,8 @@
   </script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="preconnect" href="https://itunes.apple.com" crossorigin />
+  <link rel="preconnect" href="https://api.deezer.com" crossorigin />
   <link
     href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
     rel="stylesheet"
@@ -156,6 +158,9 @@
             <button type="submit" class="accent-pill-btn">Search</button>
           </form>
 
+          <!-- Instant Local Suggestions (2+ chars, zero network) -->
+          <div id="search-suggestions" class="search-suggestions" role="listbox" aria-label="Search suggestions" hidden></div>
+
           <!-- Browse Categories Grid (shown when search box is empty) -->
           <div id="search-categories-wrap" class="search-categories-wrap">
             <div class="section-head spaced-head">
@@ -192,6 +197,7 @@
 
             <div class="section-head spaced-head">
               <h2 id="search-heading">Songs</h2>
+              <span id="search-finding-more" class="finding-more-note" hidden>Finding more...</span>
               <span id="search-scope-pill" class="soft-pill">iTunes + Deezer</span>
             </div>
 
@@ -225,6 +231,37 @@
               </div>
               <div id="yt-results-list" class="track-list"></div>
             </div>
+          </div>
+        </section>
+
+        <!-- ARTISTS VIEW -->
+        <section id="view-artists" class="tab-view" aria-label="Artists" hidden>
+          <form id="artists-search-form" class="search-pill-form artists-search-form" autocomplete="off">
+            <label for="artists-search-input" class="sr-only">Filter artists by name</label>
+            <span class="search-glyph" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="11" cy="11" r="7" />
+                <path d="m20 20-3.5-3.5" />
+              </svg>
+            </span>
+            <input
+              id="artists-search-input"
+              type="search"
+              placeholder="Find artist by name..."
+            />
+            <button id="artists-search-clear-btn" type="button" class="clear-input-btn" aria-label="Clear artist filter" hidden>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M18 6 6 18M6 6l12 12" />
+              </svg>
+            </button>
+          </form>
+
+          <div id="artists-group-chips" class="chips-scroll artists-filter-bar" role="tablist" aria-label="Artist categories"></div>
+          <div id="artists-lang-chips" class="chips-scroll artists-lang-bar" role="tablist" aria-label="Artist languages"></div>
+
+          <div id="artists-grid" class="artists-directory-grid"></div>
+          <div id="artists-empty" class="empty-card" hidden>
+            <p>No matching artists found.</p>
           </div>
         </section>
 
@@ -307,30 +344,18 @@
             </div>
 
             <div class="glass-card settings-card">
-              <div class="settings-row">
-                <div>
-                  <h3>YouTube Playback Key</h3>
-                  <p id="settings-api-status" class="muted-copy">Checking script.js...</p>
-                </div>
-                <span id="settings-api-badge" class="status-dot"></span>
+              <h3>Data &amp; Storage</h3>
+              <p class="muted-copy">Reset listening history and cached music data on this device.</p>
+              <div class="settings-actions">
+                <button id="clear-all-data-btn" type="button" class="outline-pill-btn danger-outline">
+                  Clear history and cache
+                </button>
               </div>
-              <p class="settings-hint">
-                Line 1 of <code>script.js</code>: <code>const API_KEY = "...";</code>
-              </p>
             </div>
 
-            <div class="glass-card settings-card">
-              <h3>History &amp; Cache</h3>
-              <p id="settings-cache-summary" class="muted-copy">Browsing cached 6h • video IDs cached forever.</p>
-              <div class="settings-actions">
-                <button id="clear-history-btn" type="button" class="outline-pill-btn danger-outline">
-                  Clear my history
-                </button>
-                <button id="clear-cache-btn" type="button" class="outline-pill-btn">
-                  Clear API cache
-                </button>
-              </div>
-            </div>
+            <footer class="profile-footer">
+              SSAI Music is a non-commercial demo. Songs play through the official YouTube player. Credits: YouTube, Apple iTunes, Deezer, LRCLIB. Contact for takedown requests: &lt;your-email@example.com&gt;.
+            </footer>
           </div>
         </section>
 
@@ -464,6 +489,46 @@
             <p>No songs found for this selection.</p>
           </div>
         </section>
+
+        <!-- MOOD PLAYLIST PAGE OVERLAY -->
+        <section id="playlist-sheet" class="artist-sheet" aria-label="Playlist page" hidden>
+          <div class="detail-top-bar">
+            <button id="playlist-back-btn" type="button" class="glass-icon-btn" aria-label="Back">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                <path d="m15 18-6-6 6-6" />
+              </svg>
+            </button>
+            <span class="np-kicker">Mix &amp; Mood</span>
+            <span class="np-header-spacer" aria-hidden="true"></span>
+          </div>
+
+          <div class="album-hero">
+            <div id="playlist-collage" class="playlist-big-collage" aria-hidden="true"></div>
+            <h2 id="playlist-page-title" class="detail-hero-title">Playlist</h2>
+            <p id="playlist-page-sub" class="muted-copy">Curated mix</p>
+
+            <div class="detail-action-row album-actions-center">
+              <button id="playlist-play-btn" type="button" class="accent-pill-btn detail-primary-btn">
+                Play
+              </button>
+              <button id="playlist-shuffle-btn" type="button" class="outline-pill-btn">
+                Shuffle
+              </button>
+            </div>
+          </div>
+
+          <div id="playlist-tracks-list" class="track-list album-tracks-list"></div>
+
+          <div id="playlist-load-more-wrap" class="load-more-wrap" hidden>
+            <button id="playlist-load-more-btn" type="button" class="outline-pill-btn">
+              Load more
+            </button>
+          </div>
+
+          <div id="playlist-empty" class="empty-card" hidden>
+            <p>No tracks found for this mix.</p>
+          </div>
+        </section>
       </main>
 
       <!-- Toast Message -->
@@ -515,6 +580,16 @@
             <path d="m20 20-3.5-3.5" />
           </svg>
           <span>Search</span>
+        </button>
+
+        <button type="button" class="nav-item" data-nav="artists">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+            <circle cx="9" cy="7" r="4" />
+            <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+            <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+          </svg>
+          <span>Artists</span>
         </button>
 
         <button type="button" class="nav-item" data-nav="library">
@@ -582,7 +657,7 @@
               <span class="lyrics-blob blob-2"></span>
               <span class="lyrics-blob blob-3"></span>
             </div>
-            <div class="lyrics-toolbar">
+            <div class="lyrics-toolbar" id="lyrics-toolbar">
               <div class="lyrics-status-wrap">
                 <span id="lyrics-status-label" class="lyrics-query-info">Tap Lyrics to load</span>
                 <span id="lyrics-timing-note" class="lyrics-timing-note" hidden>Approximate timing</span>
@@ -611,6 +686,19 @@
             <div id="lyrics-scroll-container" class="lyrics-scroll-container">
               <div id="lyrics-content" class="lyrics-content"></div>
             </div>
+
+            <div id="lyrics-google-card" class="lyrics-google-card" hidden>
+              <p class="muted-copy">Look up full lyrics on Google Search in a new tab.</p>
+              <a
+                id="lyrics-google-btn"
+                class="accent-pill-btn"
+                href="#"
+                target="_blank"
+                rel="noopener"
+              >
+                Search lyrics on Google
+              </a>
+            </div>
           </div>
         </div>
 
@@ -620,8 +708,15 @@
             <div class="yt-video-box" id="yt-video-box">
               <div id="yt-player"></div>
             </div>
-            <span class="yt-card-label">Video</span>
           </div>
+          <a
+            id="yt-attribution-link"
+            class="yt-attribution-link"
+            href="#"
+            target="_blank"
+            rel="noopener"
+            hidden
+          ></a>
         </div>
 
         <!-- Track Info & Controls -->
@@ -633,6 +728,16 @@
                 <button id="np-artist" type="button" class="np-artist np-link-btn">Artist</button>
                 <button id="np-album" type="button" class="np-album np-link-btn" hidden></button>
               </div>
+              <a
+                id="np-apple-link"
+                class="np-apple-link"
+                href="#"
+                target="_blank"
+                rel="noopener"
+                hidden
+              >
+                Listen on Apple Music
+              </a>
             </div>
             <button id="np-fav-btn" type="button" class="np-fav-btn" aria-label="Save to favorites" aria-pressed="false">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -683,6 +788,7 @@
     </div>
   </div>
 
+  <script src="artists.js"></script>
   <script src="script.js"></script>
   <script src="https://www.youtube.com/iframe_api" async></script>
 </body>
