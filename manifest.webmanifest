@@ -1,0 +1,23 @@
+{
+  "name": "SSAI Music",
+  "short_name": "SSAI",
+  "description": "Mobile-first music streaming app with iTunes & Deezer discovery, YouTube playback, taste history, and synced lyrics.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "theme_color": "#2a0f2e",
+  "background_color": "#1a0a1f",
+  "icons": [
+    {
+      "src": "assets/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "assets/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
