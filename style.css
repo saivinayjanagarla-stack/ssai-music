@@ -1678,6 +1678,18 @@ html.splash-done .splash-screen {
   margin-top: 12px;
 }
 
+.profile-footer {
+  margin-top: 8px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 0.74rem;
+  line-height: 1.5;
+  color: var(--text-soft);
+  text-align: center;
+}
+
 .outline-pill-btn {
   padding: 7px 14px;
   border-radius: 999px;
@@ -2224,8 +2236,10 @@ html.splash-done .splash-screen {
   flex: 0 0 auto;
   width: 100%;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 6px;
 }
 
 .now-playing-screen.mode-video .np-player-slot {
@@ -2237,8 +2251,7 @@ html.splash-done .splash-screen {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 5px;
-  padding: 7px 7px 5px;
+  padding: 7px;
   border-radius: 24px;
   background: rgba(255, 255, 255, 0.08);
   border: 1px solid rgba(255, 255, 255, 0.16);
@@ -2249,12 +2262,29 @@ html.splash-done .splash-screen {
   border-color: rgba(240, 80, 138, 0.72);
 }
 
-.yt-card-label {
-  font-size: 0.66rem;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: rgba(255, 255, 255, 0.68);
+.yt-attribution-link {
+  max-width: min(340px, calc(100vw - 44px));
+  font-size: 12.5px;
+  line-height: 1.35;
+  font-weight: 500;
+  color: #f5ebf4;
+  text-align: center;
+  text-decoration: none;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  word-break: break-word;
+}
+
+.yt-attribution-link:hover {
+  text-decoration: underline;
+  color: #ffffff;
+}
+
+.yt-attribution-link[hidden] {
+  display: none;
 }
 
 .yt-video-box {
@@ -2399,8 +2429,29 @@ html.splash-done .splash-screen {
   z-index: 1;
 }
 
-.np-lyrics-view[hidden] {
+.np-lyrics-view[hidden],
+.lyrics-toolbar[hidden],
+.lyrics-scroll-container[hidden],
+.lyrics-google-card[hidden] {
   display: none;
+}
+
+.lyrics-google-card {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  text-align: center;
+  padding: 18px 14px;
+}
+
+.lyrics-google-card .accent-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
 }
 
 .lyrics-toolbar {
@@ -2768,6 +2819,24 @@ html.splash-done .splash-screen {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.np-apple-link {
+  display: inline-block;
+  margin-top: 3px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #ff9ec2;
+  text-decoration: none;
+}
+
+.np-apple-link:hover {
+  text-decoration: underline;
+  color: #ffffff;
+}
+
+.np-apple-link[hidden] {
+  display: none;
 }
 
 .np-fav-btn {

@@ -1,4 +1,5 @@
 const API_KEY = "AIzaSyCLSvVjeJkynT6AtI_6ozcceDCOSJQdbXk";
+const ENABLE_LYRICS = false;
 
 const CHIP_LANGUAGES = ["All", "Telugu", "Hindi", "Tamil", "English"];
 const ALLOWED_LANGUAGES = new Set(["Telugu", "Hindi", "Tamil", "English"]);
@@ -409,8 +410,10 @@ const dom = {
   wrongSongBtn: document.getElementById("wrong-song-btn"),
   ytCard: document.getElementById("yt-card"),
   ytVideoBox: document.getElementById("yt-video-box"),
+  ytAttributionLink: document.getElementById("yt-attribution-link"),
   npLyricsView: document.getElementById("np-lyrics-view"),
   lyricsBlobs: document.getElementById("lyrics-blobs"),
+  lyricsToolbar: document.getElementById("lyrics-toolbar"),
   lyricsStatusLabel: document.getElementById("lyrics-status-label"),
   lyricsTimingNote: document.getElementById("lyrics-timing-note"),
   offsetControl: document.getElementById("offset-control"),
@@ -423,9 +426,12 @@ const dom = {
   retryArtistInput: document.getElementById("retry-artist-input"),
   lyricsScrollContainer: document.getElementById("lyrics-scroll-container"),
   lyricsContent: document.getElementById("lyrics-content"),
+  lyricsGoogleCard: document.getElementById("lyrics-google-card"),
+  lyricsGoogleBtn: document.getElementById("lyrics-google-btn"),
   npTitle: document.getElementById("np-title"),
   npArtist: document.getElementById("np-artist"),
   npAlbum: document.getElementById("np-album"),
+  npAppleLink: document.getElementById("np-apple-link"),
   npFavBtn: document.getElementById("np-fav-btn"),
   npSeekBar: document.getElementById("np-seek-bar"),
   npSeekFill: document.getElementById("np-seek-fill"),
@@ -1496,6 +1502,7 @@ async function searchItunes(
           youtubeThumb: "",
           artworkResolution: artwork ? 600 : 0,
           previewUrl: track.previewUrl || "",
+          trackViewUrl: track.trackViewUrl || "",
           durationMs: Number(track.trackTimeMillis) || 0,
           genre: track.primaryGenreName || "",
           language: mappedLang || (country === "US" ? "English" : "Telugu"),
@@ -1542,9 +1549,12 @@ function recordPlayHistory(song) {
     youtubeThumb: song.youtubeThumb || "",
     artworkResolution: Number(song.artworkResolution) || 0,
     previewUrl: song.previewUrl || "",
+    trackViewUrl: song.trackViewUrl || "",
     durationMs: Number(song.durationMs) || 0,
     isYouTubeDirect: Boolean(song.isYouTubeDirect),
     youtubeVideoId: song.youtubeVideoId || "",
+    rawYtTitle: song.rawYtTitle || "",
+    rawYtChannel: song.rawYtChannel || "",
     showYtBadge: Boolean(song.showYtBadge),
     timestamp: Date.now(),
   };
@@ -3737,6 +3747,7 @@ function mapItunesRawTrack(item, defaultLang = "Telugu") {
     youtubeThumb: "",
     artworkResolution: artwork ? 600 : 0,
     previewUrl: item.previewUrl || "",
+    trackViewUrl: item.trackViewUrl || "",
     durationMs: Number(item.trackTimeMillis) || 0,
     language: defaultLang,
     source: "itunes",
@@ -5004,6 +5015,7 @@ function mergeSearchTracks(tracks) {
       youtubeThumb,
       artworkResolution: Math.max(existingRes, incomingRes),
       previewUrl: winner.previewUrl || existing.previewUrl || track.previewUrl || "",
+      trackViewUrl: winner.trackViewUrl || existing.trackViewUrl || track.trackViewUrl || "",
       durationMs: winner.durationMs || existing.durationMs || track.durationMs || 0,
     };
     merged.artwork = getPrimaryCoverUrl(merged) || winner.artwork || "";
@@ -5630,9 +5642,12 @@ function applyMatchedCatalogData(ytSong, data) {
     coverBig: data.coverBig || ytSong.coverBig || "",
     youtubeThumb: ytSong.youtubeThumb || ytSong.artwork || "",
     previewUrl: data.previewUrl || ytSong.previewUrl || "",
+    trackViewUrl: data.trackViewUrl || ytSong.trackViewUrl || "",
     durationMs: Number(data.durationMs) || ytSong.durationMs,
     isYouTubeDirect: true,
     youtubeVideoId: ytSong.youtubeVideoId,
+    rawYtTitle: ytSong.rawYtTitle || "",
+    rawYtChannel: ytSong.rawYtChannel || "",
     showYtBadge: false,
   };
   next.artwork = getPrimaryCoverUrl(next) || ytSong.artwork;
@@ -5726,6 +5741,7 @@ async function enrichYouTubeSong(ytSong) {
       deezerArtwork: match.deezerArtwork || (match.source === "deezer" ? match.artwork || "" : ""),
       coverBig: match.coverBig || "",
       previewUrl: match.previewUrl || "",
+      trackViewUrl: match.trackViewUrl || "",
       durationMs: match.durationMs || ytSong.durationMs,
     };
     setCachedYouTubeMatch(videoId, payload);
@@ -5869,6 +5885,8 @@ async function searchMoreOnYouTube() {
           language: "Telugu",
           isYouTubeDirect: true,
           youtubeVideoId: videoId,
+          rawYtTitle: snippet.title || "",
+          rawYtChannel: snippet.channelTitle || "",
           showYtBadge: true,
         };
       })
@@ -6245,7 +6263,7 @@ function handleYouTubeStateChange(event) {
     startProgressPolling();
 
     // Re-evaluate lyrics duration check against actual YouTube video duration once known
-    if (state.npMode === "lyrics" && state.currentSong) {
+    if (ENABLE_LYRICS && state.npMode === "lyrics" && state.currentSong) {
       if (state.lyrics.rawCandidates) {
         selectAndRenderLyrics(state.lyrics.rawCandidates, state.currentSong);
       } else if (state.lyrics.status === "synced") {
@@ -6294,6 +6312,7 @@ function handleYouTubePlayerError() {
 
 function startPreviewFallback(song, err) {
   state.previewFallbackUsed = true;
+  updateYouTubeAttribution("", "", "");
   if (err && err.message) {
     showError(err.title || "Playback Fallback", err.message);
   }
@@ -6348,22 +6367,32 @@ async function playSongAtIndex(index) {
   recordPlayHistory(song);
 
   resetLyricsState(song);
-  if (state.npMode === "lyrics") {
+  if (ENABLE_LYRICS && state.npMode === "lyrics") {
     fetchLyricsForSong(song);
   }
 
   // Never play preview at start — resolve and start YouTube from 0:00
   try {
-    const videoId = await resolveYouTubeVideoId(song);
+    const resolved = await resolveYouTubeVideoId(song);
     if (state.currentSong?.id !== song.id) return; // User switched songs while loading
+
+    const videoId = typeof resolved === "string" ? resolved : resolved?.videoId || "";
+    const ytTitle = typeof resolved === "object" ? resolved?.title || "" : "";
+    const ytChannel = typeof resolved === "object" ? resolved?.channelTitle || "" : "";
 
     if (!videoId) {
       dom.ytCard.classList.remove("is-loading");
+      updateYouTubeAttribution("", "", "");
       startPreviewFallback(song, {
         title: "Track Not Found",
         message: `Could not find "${song.title}" on YouTube.`,
       });
       return;
+    }
+
+    updateYouTubeAttribution(videoId, ytTitle, ytChannel);
+    if (!ytTitle && isApiKeyConfigured()) {
+      ensureYouTubeSnippetForVideoId(song, videoId);
     }
 
     if (state.player && state.playerReady) {
@@ -6374,30 +6403,136 @@ async function playSongAtIndex(index) {
   } catch (err) {
     if (state.currentSong?.id !== song.id) return;
     dom.ytCard.classList.remove("is-loading");
+    updateYouTubeAttribution("", "", "");
     startPreviewFallback(song, err);
+  }
+}
+
+function parseCachedYouTubeVideo(raw) {
+  if (!raw) return null;
+  if (raw.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.videoId) {
+        return {
+          videoId: String(parsed.videoId),
+          title: typeof parsed.title === "string" ? parsed.title : "",
+          channelTitle: typeof parsed.channelTitle === "string" ? parsed.channelTitle : "",
+        };
+      }
+    } catch {
+      return null;
+    }
+  }
+  return { videoId: raw, title: "", channelTitle: "" };
+}
+
+function saveCachedYouTubeVideo(songId, videoObj) {
+  if (!songId || !videoObj?.videoId) return;
+  try {
+    localStorage.setItem(
+      `${YT_VID_CACHE_PREFIX}${songId}`,
+      JSON.stringify({
+        videoId: videoObj.videoId,
+        title: videoObj.title || "",
+        channelTitle: videoObj.channelTitle || "",
+      })
+    );
+  } catch {
+    // Ignore storage full
+  }
+}
+
+function normalizeCandidateEntry(entry) {
+  if (!entry) return null;
+  if (typeof entry === "string") {
+    return { videoId: entry, title: "", channelTitle: "" };
+  }
+  if (entry.videoId) {
+    return {
+      videoId: String(entry.videoId),
+      title: typeof entry.title === "string" ? entry.title : "",
+      channelTitle: typeof entry.channelTitle === "string" ? entry.channelTitle : "",
+    };
+  }
+  return null;
+}
+
+function updateYouTubeAttribution(videoId, ytTitle = "", ytChannel = "") {
+  const link = dom.ytAttributionLink;
+  if (!link) return;
+  if (!videoId) {
+    link.hidden = true;
+    link.textContent = "";
+    link.removeAttribute("href");
+    return;
+  }
+
+  link.href = `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`;
+  if (ytTitle && ytChannel) {
+    link.textContent = `Playing from YouTube: ${ytTitle} — ${ytChannel}`;
+  } else if (ytTitle) {
+    link.textContent = `Playing from YouTube: ${ytTitle}`;
+  } else {
+    link.textContent = "Playing from YouTube";
+  }
+  link.hidden = false;
+}
+
+async function ensureYouTubeSnippetForVideoId(song, videoId) {
+  if (!song?.id || !videoId || !isApiKeyConfigured()) return;
+  try {
+    const params = new URLSearchParams({
+      part: "snippet",
+      id: videoId,
+      key: API_KEY,
+    });
+    const res = await fetch(`${YT_VIDEOS_URL}?${params.toString()}`);
+    if (!res.ok) return;
+    const data = await res.json().catch(() => null);
+    const snippet = data?.items?.[0]?.snippet;
+    if (!snippet) return;
+    const title = snippet.title || "";
+    const channelTitle = snippet.channelTitle || "";
+    saveCachedYouTubeVideo(song.id, { videoId, title, channelTitle });
+    if (state.currentSong?.id === song.id) {
+      updateYouTubeAttribution(videoId, title, channelTitle);
+    }
+  } catch {
+    // Ignore optional backfill errors
   }
 }
 
 async function resolveYouTubeVideoId(song) {
   if (song.isYouTubeDirect && song.youtubeVideoId) {
-    state.currentCandidates = [song.youtubeVideoId];
+    const entry = {
+      videoId: song.youtubeVideoId,
+      title: song.rawYtTitle || "",
+      channelTitle: song.rawYtChannel || "",
+    };
+    state.currentCandidates = [entry];
     state.currentCandidateIndex = 0;
-    return song.youtubeVideoId;
+    return entry;
   }
 
   const cacheKey = `${YT_VID_CACHE_PREFIX}${song.id}`;
   const candsKey = `${YT_CANDIDATES_CACHE_PREFIX}${song.id}`;
   try {
-    const cachedVid = localStorage.getItem(cacheKey);
-    const cachedCands = JSON.parse(localStorage.getItem(candsKey) || "[]");
-    if (cachedVid) {
-      state.currentCandidates =
-        Array.isArray(cachedCands) && cachedCands.length > 0
-          ? cachedCands
-          : [cachedVid];
-      const idx = state.currentCandidates.indexOf(cachedVid);
+    const cachedVid = parseCachedYouTubeVideo(localStorage.getItem(cacheKey));
+    const rawCands = JSON.parse(localStorage.getItem(candsKey) || "[]");
+    const parsedCands = Array.isArray(rawCands)
+      ? rawCands.map(normalizeCandidateEntry).filter(Boolean)
+      : [];
+    if (cachedVid?.videoId) {
+      state.currentCandidates = parsedCands.length > 0 ? parsedCands : [cachedVid];
+      const idx = state.currentCandidates.findIndex((c) => c.videoId === cachedVid.videoId);
       state.currentCandidateIndex = idx >= 0 ? idx : 0;
-      return cachedVid;
+      const matchedCand = state.currentCandidates[state.currentCandidateIndex];
+      return {
+        videoId: cachedVid.videoId,
+        title: cachedVid.title || matchedCand?.title || "",
+        channelTitle: cachedVid.channelTitle || matchedCand?.channelTitle || "",
+      };
     }
   } catch {
     // Ignore
@@ -6440,20 +6575,24 @@ async function resolveYouTubeVideoId(song) {
     };
   }
 
-  const candidateIds = combinedRanked.map((c) => c.videoId);
-  const chosenId = candidateIds[0];
-  state.currentCandidates = candidateIds;
+  const candidateObjs = combinedRanked.map((c) => ({
+    videoId: c.videoId,
+    title: c.title || "",
+    channelTitle: c.channelTitle || "",
+  }));
+  const chosen = candidateObjs[0];
+  state.currentCandidates = candidateObjs;
   state.currentCandidateIndex = 0;
 
   try {
-    localStorage.setItem(cacheKey, chosenId);
-    localStorage.setItem(candsKey, JSON.stringify(candidateIds));
+    saveCachedYouTubeVideo(song.id, chosen);
+    localStorage.setItem(candsKey, JSON.stringify(candidateObjs));
     updateProfileUI();
   } catch {
     // Ignore storage full
   }
 
-  return chosenId;
+  return chosen;
 }
 
 function mergeRankedCandidates(listA, listB) {
@@ -6473,7 +6612,7 @@ async function handleWrongSong() {
 
   dom.wrongSongBtn.disabled = true;
   try {
-    let candidates = state.currentCandidates;
+    let candidates = state.currentCandidates.map(normalizeCandidateEntry).filter(Boolean);
     let nextIndex = state.currentCandidateIndex + 1;
 
     // If we have exhausted cached candidates (or had <=1), try fetching alternate audio search
@@ -6486,10 +6625,16 @@ async function handleWrongSong() {
         song,
         `${song.title} ${song.artist} official audio`
       );
-      const existingSet = new Set(candidates);
-      const newIds = altRanked.map((c) => c.videoId).filter((id) => !existingSet.has(id));
-      if (newIds.length > 0) {
-        candidates = [...candidates, ...newIds];
+      const existingSet = new Set(candidates.map((c) => c.videoId));
+      const newEntries = altRanked
+        .filter((c) => !existingSet.has(c.videoId))
+        .map((c) => ({
+          videoId: c.videoId,
+          title: c.title || "",
+          channelTitle: c.channelTitle || "",
+        }));
+      if (newEntries.length > 0) {
+        candidates = [...candidates, ...newEntries];
         state.currentCandidates = candidates;
       }
     }
@@ -6503,11 +6648,12 @@ async function handleWrongSong() {
       nextIndex = 0; // Wrap around if user keeps cycling
     }
 
-    const nextVideoId = candidates[nextIndex];
+    const nextCandidate = candidates[nextIndex];
+    const nextVideoId = nextCandidate.videoId;
     state.currentCandidateIndex = nextIndex;
 
     try {
-      localStorage.setItem(`${YT_VID_CACHE_PREFIX}${song.id}`, nextVideoId);
+      saveCachedYouTubeVideo(song.id, nextCandidate);
       localStorage.setItem(
         `${YT_CANDIDATES_CACHE_PREFIX}${song.id}`,
         JSON.stringify(candidates)
@@ -6519,6 +6665,14 @@ async function handleWrongSong() {
     dom.ytCard.classList.add("is-loading");
     setPlayButtonState("buffering");
     dom.npSourceBadge.textContent = `Alt match ${nextIndex + 1}/${candidates.length}`;
+    updateYouTubeAttribution(
+      nextVideoId,
+      nextCandidate.title || "",
+      nextCandidate.channelTitle || ""
+    );
+    if (!nextCandidate.title && isApiKeyConfigured()) {
+      ensureYouTubeSnippetForVideoId(song, nextVideoId);
+    }
     if (state.player && state.playerReady) {
       state.player.loadVideoById({ videoId: nextVideoId, startSeconds: 0 });
     } else {
@@ -6559,8 +6713,15 @@ async function searchAndScoreYouTube(song, query) {
     throw classifyYouTubeError(searchRes.status, searchData);
   }
 
+  const searchSnippetMap = new Map();
   const videoIds = (searchData?.items || [])
-    .map((item) => item?.id?.videoId)
+    .map((item) => {
+      const vid = item?.id?.videoId;
+      if (vid && item?.snippet) {
+        searchSnippetMap.set(vid, item.snippet);
+      }
+      return vid;
+    })
     .filter(Boolean);
 
   if (videoIds.length === 0) return [];
@@ -6588,12 +6749,22 @@ async function searchAndScoreYouTube(song, query) {
 
   const items = videosData?.items || [];
   if (items.length === 0) {
-    return videoIds.map((videoId) => ({ videoId, score: 0 }));
+    return videoIds.map((videoId) => {
+      const snip = searchSnippetMap.get(videoId);
+      return {
+        videoId,
+        title: snip?.title || "",
+        channelTitle: snip?.channelTitle || "",
+        score: 0,
+      };
+    });
   }
 
   return items
     .map((videoItem, idx) => ({
       videoId: videoItem.id,
+      title: videoItem?.snippet?.title || "",
+      channelTitle: videoItem?.snippet?.channelTitle || "",
       score: scoreYouTubeCandidate(song, videoItem),
       order: idx,
     }))
@@ -6772,6 +6943,39 @@ function extractPaletteFromArtwork(artworkUrl, songId) {
   img.src = artworkUrl;
 }
 
+function updateGoogleLyricsLink(song) {
+  if (!dom.lyricsGoogleBtn || !song) return;
+  const query = `${song.title || ""} ${song.artist || ""} lyrics`.replace(/\s+/g, " ").trim();
+  dom.lyricsGoogleBtn.href = `https://www.google.com/search?q=${encodeURIComponent(query)}`;
+}
+
+function updateAppleMusicLink(song) {
+  if (!dom.npAppleLink) return;
+  if (song?.trackViewUrl) {
+    dom.npAppleLink.href = song.trackViewUrl;
+    dom.npAppleLink.hidden = false;
+    return;
+  }
+  dom.npAppleLink.hidden = true;
+  dom.npAppleLink.removeAttribute("href");
+
+  if (song?.source === "itunes" && /^\d+$/.test(String(song.id || ""))) {
+    const songId = song.id;
+    lookupItunesCached({ id: songId, entity: "song" })
+      .then((results) => {
+        const hit = (results || []).find(
+          (r) => String(r.trackId) === String(songId) && r.trackViewUrl
+        );
+        if (hit?.trackViewUrl && state.currentSong?.id === songId) {
+          song.trackViewUrl = hit.trackViewUrl;
+          dom.npAppleLink.href = hit.trackViewUrl;
+          dom.npAppleLink.hidden = false;
+        }
+      })
+      .catch(() => {});
+  }
+}
+
 function updateNowPlayingUI(song) {
   dom.miniPlayer.classList.remove("is-hidden");
   bindCoverElement(dom.miniThumb, dom.miniThumbWrap, song, { size: 300 });
@@ -6791,6 +6995,10 @@ function updateNowPlayingUI(song) {
     dom.npAlbum.textContent = "";
     dom.npAlbum.hidden = true;
   }
+
+  updateAppleMusicLink(song);
+  updateGoogleLyricsLink(song);
+  updateYouTubeAttribution("", "", "");
 
   const saved = isFavorited(song.id);
   dom.npFavBtn.classList.toggle("is-favorited", saved);
@@ -7009,6 +7217,21 @@ function setNowPlayingMode(mode, { persist = true } = {}) {
   dom.npCoverStage.hidden = mode !== "cover";
   dom.npLyricsView.hidden = mode !== "lyrics";
 
+  if (dom.lyricsToolbar) dom.lyricsToolbar.hidden = !ENABLE_LYRICS;
+  if (dom.lyricsScrollContainer) dom.lyricsScrollContainer.hidden = !ENABLE_LYRICS;
+  if (dom.lyricsGoogleCard) dom.lyricsGoogleCard.hidden = ENABLE_LYRICS;
+  if (!ENABLE_LYRICS && dom.lyricsRetryForm) {
+    dom.lyricsRetryForm.hidden = true;
+  }
+
+  if (!ENABLE_LYRICS) {
+    stopLyricsPolling();
+    if (mode === "lyrics" && state.currentSong) {
+      updateGoogleLyricsLink(state.currentSong);
+    }
+    return;
+  }
+
   if (mode === "lyrics" && state.currentSong) {
     if (state.lyrics.status === "idle") {
       fetchLyricsForSong(state.currentSong);
@@ -7105,6 +7328,7 @@ function adjustLyricsOffset(delta) {
 
 function resetLyricsState(song) {
   stopLyricsPolling();
+  if (!ENABLE_LYRICS) return;
   if (state.lyricsObserver) {
     state.lyricsObserver.disconnect();
     state.lyricsObserver = null;
@@ -7185,6 +7409,7 @@ async function fetchLyricsForSong(
   song,
   { overrideTrack = null, overrideArtist = null, bypassCache = false } = {}
 ) {
+  if (!ENABLE_LYRICS) return;
   const movieName = extractMovieName(song.title, song.album);
   const trackName =
     overrideTrack !== null
@@ -7469,6 +7694,7 @@ function showUnavailableLyrics(message = "Lyrics not available for this song") {
 
 function startLyricsPolling() {
   stopLyricsPolling();
+  if (!ENABLE_LYRICS) return;
   state.lyricsTimer = setInterval(syncLyricsToCurrentTime, 200);
   startSweepLoop();
 }
@@ -7567,7 +7793,7 @@ function findActiveLineIndex(lines, targetTime) {
 }
 
 function syncLyricsToCurrentTime() {
-  if (state.npMode !== "lyrics" || state.lyrics.status !== "synced") return;
+  if (!ENABLE_LYRICS || state.npMode !== "lyrics" || state.lyrics.status !== "synced") return;
 
   const currentTime = getActivePlaybackTimes().current;
   const activeIdx = findActiveLineIndex(

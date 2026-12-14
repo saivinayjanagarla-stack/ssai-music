@@ -352,6 +352,10 @@
                 </button>
               </div>
             </div>
+
+            <footer class="profile-footer">
+              SSAI Music is a non-commercial demo. Songs play through the official YouTube player. Credits: YouTube, Apple iTunes, Deezer, LRCLIB. Contact for takedown requests: &lt;your-email@example.com&gt;.
+            </footer>
           </div>
         </section>
 
@@ -653,7 +657,7 @@
               <span class="lyrics-blob blob-2"></span>
               <span class="lyrics-blob blob-3"></span>
             </div>
-            <div class="lyrics-toolbar">
+            <div class="lyrics-toolbar" id="lyrics-toolbar">
               <div class="lyrics-status-wrap">
                 <span id="lyrics-status-label" class="lyrics-query-info">Tap Lyrics to load</span>
                 <span id="lyrics-timing-note" class="lyrics-timing-note" hidden>Approximate timing</span>
@@ -682,6 +686,19 @@
             <div id="lyrics-scroll-container" class="lyrics-scroll-container">
               <div id="lyrics-content" class="lyrics-content"></div>
             </div>
+
+            <div id="lyrics-google-card" class="lyrics-google-card" hidden>
+              <p class="muted-copy">Look up full lyrics on Google Search in a new tab.</p>
+              <a
+                id="lyrics-google-btn"
+                class="accent-pill-btn"
+                href="#"
+                target="_blank"
+                rel="noopener"
+              >
+                Search lyrics on Google
+              </a>
+            </div>
           </div>
         </div>
 
@@ -691,8 +708,15 @@
             <div class="yt-video-box" id="yt-video-box">
               <div id="yt-player"></div>
             </div>
-            <span class="yt-card-label">Video</span>
           </div>
+          <a
+            id="yt-attribution-link"
+            class="yt-attribution-link"
+            href="#"
+            target="_blank"
+            rel="noopener"
+            hidden
+          ></a>
         </div>
 
         <!-- Track Info & Controls -->
@@ -704,6 +728,16 @@
                 <button id="np-artist" type="button" class="np-artist np-link-btn">Artist</button>
                 <button id="np-album" type="button" class="np-album np-link-btn" hidden></button>
               </div>
+              <a
+                id="np-apple-link"
+                class="np-apple-link"
+                href="#"
+                target="_blank"
+                rel="noopener"
+                hidden
+              >
+                Listen on Apple Music
+              </a>
             </div>
             <button id="np-fav-btn" type="button" class="np-fav-btn" aria-label="Save to favorites" aria-pressed="false">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
