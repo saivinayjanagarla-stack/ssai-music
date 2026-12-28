@@ -343,6 +343,37 @@
               </div>
             </div>
 
+            <div id="yt-connect-card" class="glass-card settings-card">
+              <h3>YouTube Personalization</h3>
+              <p id="yt-consent-note" class="muted-copy yt-consent-note">
+                We read your liked videos, playlists and subscriptions (read-only) to suggest songs. Data stays in your browser. You can delete it any time.
+              </p>
+
+              <div id="yt-disconnected-panel" class="settings-actions">
+                <button id="yt-connect-btn" type="button" class="accent-pill-btn">
+                  Connect YouTube
+                </button>
+                <p id="yt-config-note" class="muted-copy yt-config-note" hidden>
+                  Google Sign-In is disabled until GOOGLE_CLIENT_ID is configured.
+                </p>
+              </div>
+
+              <div id="yt-connected-panel" class="yt-connected-panel" hidden>
+                <div class="settings-row">
+                  <span>Signed in as</span>
+                  <strong id="yt-user-name">YouTube Listener</strong>
+                </div>
+                <p id="yt-import-summary" class="muted-copy yt-import-summary"></p>
+                <div class="settings-actions">
+                  <button id="yt-disconnect-btn" type="button" class="outline-pill-btn danger-outline">
+                    Sign out and delete my data
+                  </button>
+                </div>
+              </div>
+
+              <p id="yt-auth-status" class="yt-auth-status" role="status" hidden></p>
+            </div>
+
             <div class="glass-card settings-card">
               <h3>Data &amp; Storage</h3>
               <p class="muted-copy">Reset listening history and cached music data on this device.</p>
@@ -354,7 +385,12 @@
             </div>
 
             <footer class="profile-footer">
-              SSAI Music is a non-commercial demo. Songs play through the official YouTube player. Credits: YouTube, Apple iTunes, Deezer, LRCLIB. Contact for takedown requests: &lt;your-email@example.com&gt;.
+              <span>SSAI Music is a non-commercial demo. Songs play through the official YouTube player. Credits: YouTube, Apple iTunes, Deezer, LRCLIB. Contact for takedown requests: &lt;your-email@example.com&gt;.</span>
+              <div class="profile-footer-links">
+                <button id="open-privacy-btn" type="button" class="footer-link-btn">
+                  Privacy Policy
+                </button>
+              </div>
             </footer>
           </div>
         </section>
@@ -529,6 +565,66 @@
             <p>No tracks found for this mix.</p>
           </div>
         </section>
+
+        <!-- PRIVACY POLICY OVERLAY -->
+        <section id="privacy-sheet" class="artist-sheet" aria-label="Privacy Policy" hidden>
+          <div class="detail-top-bar">
+            <button id="privacy-back-btn" type="button" class="glass-icon-btn" aria-label="Back">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                <path d="m15 18-6-6 6-6" />
+              </svg>
+            </button>
+            <span class="np-kicker">Legal &amp; Privacy</span>
+            <span class="np-header-spacer" aria-hidden="true"></span>
+          </div>
+
+          <div class="settings-stack privacy-stack">
+            <div class="glass-card settings-card privacy-card">
+              <h3>Privacy Policy</h3>
+              <p class="muted-copy">
+                SSAI Music runs 100% in your browser with no backend server. Your listening history, favorites, and optional YouTube recommendations stay strictly on this device.
+              </p>
+            </div>
+
+            <div class="glass-card settings-card privacy-card">
+              <h3>Optional Google &amp; YouTube Sign-In</h3>
+              <p class="muted-copy">
+                If you tap <strong>Connect YouTube</strong>, SSAI Music uses Google Identity Services to request read-only access (<code>youtube.readonly</code>) to your liked videos, playlists, and subscriptions solely to match songs and personalize your Home screen.
+              </p>
+              <p class="muted-copy">
+                Your temporary OAuth access token is kept only in browser memory and <code>sessionStorage</code> for YouTube Data API requests, and is never stored persistently or sent to any third-party server.
+              </p>
+              <p class="muted-copy">
+                You can tap <strong>Sign out and delete my data</strong> on the Profile tab at any time to revoke the session token and immediately erase all imported YouTube data from your browser.
+              </p>
+            </div>
+
+            <div class="glass-card settings-card privacy-card">
+              <h3>Google &amp; YouTube Policies</h3>
+              <p class="muted-copy">
+                Playback and optional YouTube account integration use official Google and YouTube services:
+              </p>
+              <div class="privacy-links">
+                <a
+                  href="https://policies.google.com/privacy"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="outline-pill-btn privacy-ext-link"
+                >
+                  Google Privacy Policy
+                </a>
+                <a
+                  href="https://www.youtube.com/t/terms"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="outline-pill-btn privacy-ext-link"
+                >
+                  YouTube Terms of Service
+                </a>
+              </div>
+            </div>
+          </div>
+        </section>
       </main>
 
       <!-- Toast Message -->
@@ -669,6 +765,9 @@
                   <span id="offset-value-label" class="offset-val">0.0s</span>
                   <button id="offset-plus-btn" type="button" class="offset-btn" title="Shift lyrics later by 0.5s">+0.5s</button>
                 </div>
+                <button id="lyrics-paste-toggle" type="button" class="outline-pill-btn tiny-btn">
+                  Paste lyrics
+                </button>
                 <button id="lyrics-edit-toggle" type="button" class="outline-pill-btn tiny-btn">
                   Edit &amp; retry
                 </button>
@@ -683,12 +782,25 @@
               <button type="submit" class="accent-pill-btn">Search again</button>
             </form>
 
+            <form id="lyrics-paste-form" class="lyrics-paste-form" hidden>
+              <textarea
+                id="lyrics-paste-input"
+                rows="4"
+                placeholder="Paste LRC ([mm:ss.xx] ...) or plain lyrics here..."
+                aria-label="Paste lyrics"
+                required
+              ></textarea>
+              <div class="lyrics-paste-actions">
+                <button type="submit" class="accent-pill-btn">Apply lyrics</button>
+              </div>
+            </form>
+
             <div id="lyrics-scroll-container" class="lyrics-scroll-container">
               <div id="lyrics-content" class="lyrics-content"></div>
             </div>
 
             <div id="lyrics-google-card" class="lyrics-google-card" hidden>
-              <p class="muted-copy">Look up full lyrics on Google Search in a new tab.</p>
+              <p id="lyrics-google-msg" class="muted-copy">Look up full lyrics on Google Search in a new tab.</p>
               <a
                 id="lyrics-google-btn"
                 class="accent-pill-btn"
@@ -790,6 +902,7 @@
 
   <script src="artists.js"></script>
   <script src="script.js"></script>
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
   <script src="https://www.youtube.com/iframe_api" async></script>
 </body>
 </html>
