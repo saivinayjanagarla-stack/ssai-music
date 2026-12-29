@@ -67,17 +67,46 @@ const DEEZER_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
 const LOOKUP_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
 const ALBUM_CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 const PLAYLIST_COVER_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+const YT_PLAYLIST_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 const YT_FALLBACK_CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour
 const YT_META_MATCH_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 const MAX_CONCURRENT_REQUESTS = 6;
 const SEARCH_TIMEOUT_MS = 3000;
+const ITUNES_PLAYLIST_MIN_SONGS = 15;
+const CUSTOM_PLAYLIST_MIN_SONGS = 10;
+
+const PREFERRED_CHANNELS = [
+  "SVC Recording Company",
+  "Aditya Music",
+  "Lahari Music",
+  "T-Series Telugu",
+  "Amulya DJ Songs",
+  "Saregama",
+  "Sony Music South",
+  "Think Music",
+  "Zee Music",
+];
+
+const YT_EXCLUDED_TITLE_WORDS = [
+  "nonstop",
+  "non stop",
+  "jukebox",
+  "full album",
+  "hour",
+  "hours",
+  "compilation",
+  "status",
+  "shorts",
+  "reaction",
+];
 
 const ITUNES_CACHE_PREFIX = "swara_itunes_v6:";
 const DEEZER_CACHE_PREFIX = "swara_deezer_v1:";
 const SEARCH_CACHE_PREFIX = "swara_search_v1:";
 const LOOKUP_CACHE_PREFIX = "swara_lookup_v1:";
 const ALBUM_CACHE_PREFIX = "swara_album_24h_v1:";
-const PLAYLIST_CACHE_PREFIX = "swara_playlist_v1:";
+const PLAYLIST_CACHE_PREFIX = "swara_playlist_v2:";
+const YT_PLAYLIST_CACHE_PREFIX = "ssai_yt_playlist_7d_v1:";
 const PLAYLIST_COVER_CACHE_PREFIX = "ssai_pl_cover_24h_v1:";
 const HOME_SNAPSHOT_PREFIX = "swara_home_swr_v1:";
 const ARTIST_META_CACHE_PREFIX = "swara_artist_meta_v1:";
@@ -266,7 +295,12 @@ const state = {
     language: "Telugu",
     songs: [],
     offset: 0,
+    chosenCover: null,
+    customPlaylist: null,
   },
+  seedPlaylistsData: null,
+  customPlaylistsData: null,
+  hiddenMoodCards: [],
   homeRowObserver: null,
   artistGridObserver: null,
   categoryState: {
@@ -1002,6 +1036,8 @@ function bindEvents() {
     clearStorageByPrefix(LOOKUP_CACHE_PREFIX);
     clearStorageByPrefix(ALBUM_CACHE_PREFIX);
     clearStorageByPrefix(PLAYLIST_CACHE_PREFIX);
+    clearStorageByPrefix(YT_PLAYLIST_CACHE_PREFIX);
+    clearStorageByPrefix(PLAYLIST_COVER_CACHE_PREFIX);
     clearStorageByPrefix(HOME_SNAPSHOT_PREFIX);
     clearStorageByPrefix(LYRICS_CACHE_PREFIX);
     clearStorageByPrefix(YT_FALLBACK_CACHE_PREFIX);
@@ -1655,6 +1691,8 @@ function restoreScreenEntry(entry) {
   } else if (entry.type === "playlist") {
     openMoodPlaylistPage(entry.params.recipeId, entry.params.language, {
       fromRestore: true,
+      chosenCover: entry.params.chosenCover || null,
+      customPlaylist: entry.params.customPlaylist || null,
     });
   } else if (entry.type === "privacy") {
     syncOverlayVisibility();
@@ -3194,7 +3232,7 @@ function attachLazyFadeImg(imgEl, url, { alt = "", onError = null } = {}) {
     }
   };
   imgEl.src = url;
-  if (imgEl.complete && imgEl.naturalWidth > 0) {
+  if (url.startsWith("data:image/svg") || (imgEl.complete && imgEl.naturalWidth > 0)) {
     imgEl.classList.add("is-loaded");
   }
 }
@@ -3588,141 +3626,335 @@ function renderArtistsDirectory() {
 
 /* ---------- Mood & Theme Playlists (16 Recipes + Localized Home Titles) ---------- */
 
+const YT_RELEVANCE_LANG = {
+  Telugu: "te",
+  Hindi: "hi",
+  Tamil: "ta",
+  English: "en",
+};
+
+const YT_PLAYLIST_QUERIES = {
+  dj: {
+    Telugu: [
+      "telugu dj songs",
+      "latest telugu dj songs 2026",
+      "telangana dj songs",
+      "telugu folk dj songs",
+      "telugu mass dj songs",
+    ],
+    Hindi: ["hindi dj remix songs", "bollywood dj songs"],
+    Tamil: ["tamil dj songs", "tamil kuthu songs", "tamil gaana songs"],
+    English: ["english dj remix songs", "edm party songs"],
+  },
+  folk: {
+    Telugu: [
+      "telugu folk songs",
+      "telangana folk songs",
+      "janapada songs telugu",
+      "telugu folk dj songs",
+    ],
+    Hindi: ["hindi folk songs", "bollywood folk songs"],
+    Tamil: ["tamil folk songs", "tamil village folk songs"],
+    English: ["english acoustic folk songs", "indie folk hits"],
+  },
+  mass: {
+    Telugu: ["telugu mass songs", "telugu mass item songs"],
+    Hindi: ["bollywood mass dance songs", "hindi item songs"],
+    Tamil: ["tamil mass songs", "tamil mass kuthu hits"],
+    English: ["english club banger songs", "bass boost edm dance hits"],
+  },
+};
+
 const MOOD_RECIPES = [
   {
     id: "melody",
     group: "chill",
+    sourceType: "itunes",
     title: "Melody",
     sub: "Soothing tunes",
-    terms: ["melody songs", "soft songs", "evergreen melodies", "slow songs", "soothing"],
-  },
-  {
-    id: "mellow",
-    group: "chill",
-    title: "Mellow",
-    sub: "Soft & easy",
-    terms: ["mellow chill", "soft melody", "acoustic chill", "calm songs", "unplugged"],
-  },
-  {
-    id: "feel-good",
-    group: "chill",
-    title: "Feel Good",
-    sub: "Bright vibes",
-    terms: ["feel good hits", "happy songs", "upbeat melody", "breezy hits", "cheerful"],
-  },
-  {
-    id: "1am",
-    group: "chill",
-    title: "1 AM Feels",
-    sub: "Late night mood",
-    terms: ["late night chill", "unplugged slow", "midnight vibes", "slow melody", "night drive"],
+    minSongs: ITUNES_PLAYLIST_MIN_SONGS,
+    includeArtistsByLang: {
+      Telugu: [
+        "Sid Sriram",
+        "Chinmayi",
+        "Karthik",
+        "Hariharan",
+        "S. P. Balasubrahmanyam",
+        "Sunitha",
+        "Shreya Ghoshal",
+      ],
+      Tamil: [
+        "Hariharan",
+        "Karthik",
+        "Chinmayi",
+        "Sid Sriram",
+        "S. P. Balasubrahmanyam",
+      ],
+      Hindi: [
+        "Arijit Singh",
+        "Shreya Ghoshal",
+        "Atif Aslam",
+        "Jubin Nautiyal",
+      ],
+      English: ["Ed Sheeran", "Adele", "Sam Smith"],
+    },
+    excludeKeywords: ["remix", "dj", "lofi"],
+    terms: ["melody", "soft songs", "evergreen melody"],
   },
   {
     id: "rain",
     group: "chill",
+    sourceType: "itunes",
     title: "Rain Songs",
     sub: "Monsoon magic",
-    terms: ["rain songs", "monsoon hits", "varsham songs", "rainy day", "breeze melody"],
-  },
-  {
-    id: "travel",
-    group: "chill",
-    title: "Travel Songs",
-    sub: "Highway soundtrack",
-    terms: ["road trip hits", "travel songs", "highway songs", "drive hits", "journey songs"],
+    minSongs: ITUNES_PLAYLIST_MIN_SONGS,
+    includeKeywords: [
+      "rain",
+      "vaana",
+      "varsham",
+      "baarish",
+      "barsaat",
+      "mazhai",
+      "monsoon",
+      "chinuku",
+      "jallu",
+      "megham",
+      "saawan",
+      "badal",
+    ],
+    termsByLang: {
+      Telugu: ["varsham", "vaana", "rain songs", "chinuku", "megham", "monsoon"],
+      Hindi: ["baarish", "barsaat", "saawan", "rain songs", "badal", "monsoon"],
+      Tamil: ["mazhai", "rain songs", "monsoon", "megham"],
+      English: ["rain", "monsoon", "rainy day"],
+    },
+    terms: ["rain", "varsham", "baarish", "mazhai", "monsoon"],
   },
   {
     id: "old-melody",
     group: "nostalgia",
+    sourceType: "itunes",
     title: "Old Melody",
     sub: "Pre-2000 classics",
+    minSongs: ITUNES_PLAYLIST_MIN_SONGS,
     yearMax: 1999,
+    excludeKeywords: ["remix", "lofi", "mix", "reprise", "version", "dj"],
     eraArtistsByLang: {
-      Telugu: ["S. P. Balasubrahmanyam", "P. Susheela", "S. Janaki", "K. S. Chithra", "Ghantasala", "Ilaiyaraaja", "Ramesh Naidu"],
-      Tamil: ["Ilaiyaraaja", "S. P. Balasubrahmanyam", "S. Janaki", "K. S. Chithra", "P. Susheela"],
-      Hindi: ["Lata Mangeshkar", "Kishore Kumar", "Kumar Sanu", "Alka Yagnik", "Udit Narayan"],
+      Telugu: [
+        "S. P. Balasubrahmanyam",
+        "P. Susheela",
+        "S. Janaki",
+        "K. S. Chithra",
+        "Ghantasala",
+        "Ilaiyaraaja",
+      ],
+      Tamil: [
+        "Ilaiyaraaja",
+        "S. P. Balasubrahmanyam",
+        "S. Janaki",
+        "K. S. Chithra",
+        "P. Susheela",
+      ],
+      Hindi: [
+        "Lata Mangeshkar",
+        "Kishore Kumar",
+        "Kumar Sanu",
+        "Alka Yagnik",
+        "Udit Narayan",
+      ],
       English: ["80s ballads", "70s soft rock", "90s soft rock"],
     },
-    terms: ["old melody classics", "retro evergreen", "golden oldies", "80s melody", "classic hits"],
+    terms: ["old melody", "retro evergreen", "golden oldies"],
   },
   {
     id: "90s",
     group: "nostalgia",
+    sourceType: "itunes",
     title: "90s Hits",
     sub: "Golden decade",
+    minSongs: ITUNES_PLAYLIST_MIN_SONGS,
     yearMin: 1990,
     yearMax: 1999,
+    excludeKeywords: ["remix", "lofi", "mix", "reprise", "dj"],
     eraArtistsByLang: {
-      Telugu: ["Ilaiyaraaja", "Koti", "M. M. Keeravani", "Vidyasagar", "S. P. Balasubrahmanyam", "K. S. Chithra", "Mano"],
-      Hindi: ["Nadeem-Shravan", "Kumar Sanu", "Udit Narayan", "Alka Yagnik", "Anu Malik", "A. R. Rahman"],
-      Tamil: ["A. R. Rahman", "Ilaiyaraaja", "S. P. Balasubrahmanyam", "K. S. Chithra", "Hariharan"],
+      Telugu: [
+        "Ilaiyaraaja",
+        "Koti",
+        "M. M. Keeravani",
+        "Vidyasagar",
+        "S. P. Balasubrahmanyam",
+        "K. S. Chithra",
+        "Mano",
+      ],
+      Hindi: [
+        "Nadeem-Shravan",
+        "Kumar Sanu",
+        "Udit Narayan",
+        "Alka Yagnik",
+        "Anu Malik",
+        "A. R. Rahman",
+      ],
+      Tamil: [
+        "A. R. Rahman",
+        "Ilaiyaraaja",
+        "S. P. Balasubrahmanyam",
+        "K. S. Chithra",
+        "Hariharan",
+      ],
       English: ["90s pop hits", "90s r&b", "90s rock"],
     },
-    terms: ["90s hits", "90s evergreen", "90s melody", "90s love songs", "90s classics"],
+    terms: ["90s hits", "90s melody", "90s classics"],
   },
   {
     id: "2000s-love",
     group: "nostalgia",
+    sourceType: "itunes",
     title: "2000s Love Songs",
     sub: "2000–2009 romance",
+    minSongs: ITUNES_PLAYLIST_MIN_SONGS,
     yearMin: 2000,
     yearMax: 2009,
+    excludeKeywords: ["remix", "lofi", "mix", "reprise", "dj"],
     eraArtistsByLang: {
-      Telugu: ["Devi Sri Prasad", "Mani Sharma", "Harris Jayaraj", "Mickey J Meyer", "Karthik", "Chakri", "K. S. Chithra"],
-      Hindi: ["Pritam", "Sonu Nigam", "Shreya Ghoshal", "Atif Aslam", "A. R. Rahman", "Mohit Chauhan"],
-      Tamil: ["Harris Jayaraj", "Yuvan Shankar Raja", "A. R. Rahman", "Karthik", "Haricharan"],
-      English: ["2000s love songs", "2000s pop romance", "2000s r&b"],
+      Telugu: [
+        "Devi Sri Prasad",
+        "Mani Sharma",
+        "Harris Jayaraj",
+        "Mickey J Meyer",
+        "Karthik",
+        "Chakri",
+        "K. S. Chithra",
+      ],
+      Hindi: [
+        "Pritam",
+        "Sonu Nigam",
+        "Shreya Ghoshal",
+        "Atif Aslam",
+        "A. R. Rahman",
+        "Mohit Chauhan",
+      ],
+      Tamil: [
+        "Harris Jayaraj",
+        "Yuvan Shankar Raja",
+        "A. R. Rahman",
+        "Karthik",
+        "Haricharan",
+      ],
+      English: ["2000s love songs", "2000s pop", "2000s r&b"],
     },
-    terms: ["2000s love songs", "2000s romance", "2000s melody", "2000s hits", "love classics"],
+    terms: ["2000s love", "2000s romance", "2000s hits"],
   },
   {
     id: "sad",
     group: "nostalgia",
+    sourceType: "itunes",
     title: "Sad Songs",
     sub: "Viraham & heartbreak",
-    terms: ["sad songs", "heartbreak", "pain", "viraham", "emotional"],
+    minSongs: ITUNES_PLAYLIST_MIN_SONGS,
+    includeKeywords: [
+      "sad",
+      "viraham",
+      "heartbreak",
+      "pain",
+      "broken",
+      "tears",
+      "judai",
+      "dard",
+      "bewafa",
+      "alvida",
+      "kanneeru",
+      "kanner",
+      "vidai",
+      "bhaavam",
+    ],
+    excludeKeywords: ["remix", "dj"],
+    termsByLang: {
+      Telugu: ["sad", "viraham", "heartbreak", "pain", "kanneeru", "broken"],
+      Hindi: ["sad", "dard", "judai", "bewafa", "alvida", "heartbreak"],
+      Tamil: ["sad", "pain", "broken", "heartbreak", "kanneer", "vidai"],
+      English: ["sad", "heartbreak", "broken", "tears", "pain"],
+    },
+    terms: ["sad", "heartbreak", "pain", "viraham", "dard"],
   },
   {
     id: "devotional",
     group: "nostalgia",
+    sourceType: "itunes",
     title: "Devotional",
     sub: "Peace & bhakti",
-    terms: ["devotional", "bhakti songs", "temple songs", "stothram", "suprabhatam"],
-  },
-  {
-    id: "mass",
-    group: "energy",
-    title: "Mass Beats",
-    sub: "High energy",
-    terms: ["mass songs", "mass beats", "item songs", "action mass", "dance mass"],
-  },
-  {
-    id: "folk",
-    group: "energy",
-    title: "Folk and Janapada",
-    sub: "Roots & beats",
-    terms: ["folk songs", "janapada", "telugu folk", "village folk", "folk beats"],
+    minSongs: ITUNES_PLAYLIST_MIN_SONGS,
+    includeGenres: ["devotional", "spiritual"],
+    includeKeywords: [
+      "bhakti",
+      "bhajan",
+      "aarti",
+      "stotram",
+      "suprabhatam",
+      "ganesh",
+      "hanuman",
+      "shiva",
+      "venkateswara",
+      "ayyappa",
+      "krishna",
+      "rama",
+    ],
+    termsByLang: {
+      Telugu: [
+        "bhakti",
+        "suprabhatam",
+        "venkateswara",
+        "hanuman",
+        "stotram",
+        "shiva",
+      ],
+      Hindi: ["bhajan", "aarti", "hanuman", "ganesh", "krishna", "bhakti"],
+      Tamil: ["bhakti", "stotram", "ayyappa", "shiva", "ganesh", "krishna"],
+      English: ["spiritual", "krishna", "shiva", "hanuman", "bhajan"],
+    },
+    terms: ["bhakti", "bhajan", "aarti", "hanuman", "stotram"],
   },
   {
     id: "dj",
     group: "energy",
+    sourceType: "youtube",
     title: "DJ and Remix",
     sub: "Club & bass",
-    terms: ["dj remix", "remix hits", "club mix", "dj songs", "party remix"],
+    minSongs: 5,
+    terms: ["dj remix", "dj songs", "club mix"],
+  },
+  {
+    id: "folk",
+    group: "energy",
+    sourceType: "youtube",
+    title: "Folk and Janapada",
+    sub: "Roots & beats",
+    minSongs: 5,
+    terms: ["folk songs", "janapada", "village folk"],
+  },
+  {
+    id: "mass",
+    group: "energy",
+    sourceType: "youtube",
+    title: "Mass Beats",
+    sub: "High energy",
+    minSongs: 5,
+    terms: ["mass songs", "mass beats", "kuthu"],
   },
   {
     id: "party",
     group: "energy",
+    sourceType: "itunes",
     title: "Party",
     sub: "Dance floor",
-    terms: ["party songs", "dance hits", "club hits", "celebration songs", "dj party"],
-  },
-  {
-    id: "workout",
-    group: "energy",
-    title: "Workout",
-    sub: "Pump up energy",
-    terms: ["workout hits", "gym motivational", "pump up", "energetic beats", "running hits"],
+    minSongs: ITUNES_PLAYLIST_MIN_SONGS,
+    includeKeywords: ["party", "dance", "dhamaka", "club", "item", "disco"],
+    termsByLang: {
+      Telugu: ["party", "dance", "dhamaka", "item", "club"],
+      Hindi: ["party", "dance", "club", "disco", "dhamaka"],
+      Tamil: ["party", "dance", "club", "dhamaka", "disco"],
+      English: ["party", "dance", "club", "disco"],
+    },
+    terms: ["party", "dance", "club", "dhamaka", "disco"],
   },
 ];
 
@@ -3897,17 +4129,354 @@ function enforceMaxConsecutiveArtist(songs, maxRun = 3) {
   return result;
 }
 
-function filterAndRankBigPlaylist(rawSongs, recipe, effectiveLang, seedArtists) {
+function parseIso8601DurationSec(iso) {
+  const m = String(iso || "").match(/PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/);
+  if (!m) return 0;
+  return (Number(m[1]) || 0) * 3600 + (Number(m[2]) || 0) * 60 + (Number(m[3]) || 0);
+}
+
+function isYouTubeTitleExcluded(title) {
+  const lower = String(title || "").toLowerCase();
+  return YT_EXCLUDED_TITLE_WORDS.some((w) => lower.includes(w));
+}
+
+function isPreferredChannelName(channelTitle) {
+  const lower = String(channelTitle || "").toLowerCase();
+  return PREFERRED_CHANNELS.some((c) => lower.includes(c.toLowerCase()));
+}
+
+let seedPlaylistsPromise = null;
+async function loadSeedPlaylistsJson() {
+  if (state.seedPlaylistsData) return state.seedPlaylistsData;
+  if (!seedPlaylistsPromise) {
+    seedPlaylistsPromise = fetch("seed-playlists.json")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data && data.playlists && typeof data.playlists === "object") {
+          state.seedPlaylistsData = data;
+          return data;
+        }
+        return null;
+      })
+      .catch(() => null);
+  }
+  return seedPlaylistsPromise;
+}
+
+let customPlaylistsPromise = null;
+async function loadCustomPlaylistsJson() {
+  if (state.customPlaylistsData) return state.customPlaylistsData;
+  if (!customPlaylistsPromise) {
+    customPlaylistsPromise = fetch("playlists.json")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        const list = Array.isArray(data) ? data : [];
+        state.customPlaylistsData = list;
+        return list;
+      })
+      .catch(() => []);
+  }
+  return customPlaylistsPromise;
+}
+
+function getYouTubePlaylistFromCacheOrSeed(recipeId, language) {
+  const cacheKey = `${YT_PLAYLIST_CACHE_PREFIX}${recipeId}:${language}`;
+  const cached = getMemoryOrStorageCache(cacheKey, YT_PLAYLIST_CACHE_TTL_MS, true);
+  if (Array.isArray(cached) && cached.length > 0) {
+    return cached;
+  }
+  const seedList = state.seedPlaylistsData?.playlists?.[`${recipeId}:${language}`];
+  if (Array.isArray(seedList) && seedList.length > 0) {
+    return seedList;
+  }
+  return [];
+}
+
+async function resolveCustomPlaylistTracks(entry) {
+  if (!entry || !entry.name || !Array.isArray(entry.songs) || entry.songs.length === 0) {
+    return [];
+  }
+  const lang = ALLOWED_LANGUAGES.has(entry.language) ? entry.language : getFallbackPreferredLanguage();
+  const cacheKey = `${PLAYLIST_CACHE_PREFIX}custom:${entry.name.toLowerCase()}:${lang}:${entry.songs.length}`;
+  const cached = getMemoryOrStorageCache(cacheKey, ITUNES_CACHE_TTL_MS, true);
+  if (Array.isArray(cached) && cached.length > 0) return cached;
+
+  const country = getCountryForLanguage(lang);
+  const matched = [];
+  const seenIds = new Set();
+
+  for (let i = 0; i < entry.songs.length; i += 6) {
+    const batch = entry.songs.slice(i, i + 6);
+    const results = await Promise.allSettled(
+      batch.map(async (rawLine) => {
+        const parts = String(rawLine || "").split(/\s*[-–—]\s*/);
+        const targetTitle = (parts[0] || rawLine || "").trim();
+        const targetArtist = parts.slice(1).join(" ").trim();
+        const query = targetArtist ? `${targetTitle} ${targetArtist}` : targetTitle;
+        const hits = await searchItunes(query, {
+          country,
+          filterLanguage: lang,
+          limit: 5,
+          timeoutMs: SEARCH_TIMEOUT_MS,
+          logContext: `CustomPL-${entry.name}`,
+        }).catch(() => []);
+        if (hits.length === 0) return null;
+        const normTitle = normalizeSearchText(targetTitle);
+        const normArtist = normalizeSearchText(targetArtist);
+        return (
+          hits.find((h) => {
+            const hT = normalizeSearchText(h.title);
+            const hA = normalizeSearchText(h.artist);
+            return hT.includes(normTitle) && (!normArtist || hA.includes(normArtist));
+          }) || hits[0]
+        );
+      })
+    );
+    results.forEach((r) => {
+      if (r.status === "fulfilled" && r.value && !seenIds.has(r.value.id)) {
+        seenIds.add(r.value.id);
+        matched.push(r.value);
+      }
+    });
+  }
+
+  if (matched.length > 0) {
+    setMemoryAndStorageCache(cacheKey, matched);
+  }
+  return matched;
+}
+
+async function fetchYouTubePlaylistLive(recipeId, language) {
+  const existing = getYouTubePlaylistFromCacheOrSeed(recipeId, language);
+  if (existing.length > 0) return existing;
+
+  if (!isApiKeyConfigured()) {
+    throw {
+      title: "YouTube API Key Needed",
+      message: "Add your YouTube API key in script.js",
+    };
+  }
+
+  const queries =
+    YT_PLAYLIST_QUERIES[recipeId]?.[language] ||
+    YT_PLAYLIST_QUERIES[recipeId]?.Telugu ||
+    [];
+  if (queries.length === 0) return [];
+
+  const relevanceLanguage = YT_RELEVANCE_LANG[language] || "en";
+  let quotaHit = false;
+  const searchIds = [];
+  const seenSearchIds = new Set();
+
+  const searchSettled = await Promise.allSettled(
+    queries.map(async (q) => {
+      const params = new URLSearchParams({
+        part: "snippet",
+        type: "video",
+        videoCategoryId: "10",
+        maxResults: "50",
+        relevanceLanguage,
+        regionCode: "IN",
+        q,
+        key: API_KEY,
+      });
+      const res = await fetch(`${YT_SEARCH_URL}?${params.toString()}`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const reason = data?.error?.errors?.[0]?.reason || "";
+        if (reason === "quotaExceeded") quotaHit = true;
+        throw { reason, message: data?.error?.message || `HTTP ${res.status}` };
+      }
+      return data;
+    })
+  );
+
+  searchSettled.forEach((r) => {
+    if (r.status !== "fulfilled") return;
+    (r.value?.items || []).forEach((item) => {
+      const vid = item?.id?.videoId;
+      if (vid && !seenSearchIds.has(vid)) {
+        seenSearchIds.add(vid);
+        searchIds.push(vid);
+      }
+    });
+  });
+
+  if (searchIds.length === 0) {
+    if (quotaHit) {
+      showToast("Daily YouTube limit reached, try again tomorrow");
+      return getYouTubePlaylistFromCacheOrSeed(recipeId, language);
+    }
+    return [];
+  }
+
+  const idBatches = [];
+  for (let i = 0; i < searchIds.length; i += 50) {
+    idBatches.push(searchIds.slice(i, i + 50));
+  }
+
+  const detailSettled = await Promise.allSettled(
+    idBatches.map(async (ids) => {
+      const params = new URLSearchParams({
+        part: "contentDetails,snippet,statistics",
+        id: ids.join(","),
+        key: API_KEY,
+      });
+      const res = await fetch(`${YT_VIDEOS_URL}?${params.toString()}`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const reason = data?.error?.errors?.[0]?.reason || "";
+        if (reason === "quotaExceeded") quotaHit = true;
+        throw { reason, message: data?.error?.message || `HTTP ${res.status}` };
+      }
+      return data;
+    })
+  );
+
+  const seenIds = new Set();
+  const seenNormTitles = new Set();
+  const tracks = [];
+
+  detailSettled.forEach((r) => {
+    if (r.status !== "fulfilled") return;
+    (r.value?.items || []).forEach((v) => {
+      const videoId = v?.id;
+      const snippet = v?.snippet;
+      const durationSec = parseIso8601DurationSec(v?.contentDetails?.duration);
+      const viewCount = Number(v?.statistics?.viewCount || 0);
+      const title = snippet?.title || "";
+      const channelTitle = snippet?.channelTitle || "";
+      const liveBroadcastContent = snippet?.liveBroadcastContent || "none";
+
+      if (!videoId || !title || seenIds.has(videoId)) return;
+      if (liveBroadcastContent !== "none") return;
+      if (durationSec < 120 || durationSec > 480) return;
+      if (viewCount < 100000) return;
+      if (isYouTubeTitleExcluded(title)) return;
+
+      const normTitle = normalizeSearchText(cleanTrackForLyrics(title, "") || title);
+      if (!normTitle || seenNormTitles.has(normTitle)) return;
+
+      seenIds.add(videoId);
+      seenNormTitles.add(normTitle);
+
+      const score =
+        Math.log10(Math.max(100000, viewCount)) +
+        (isPreferredChannelName(channelTitle) ? 2 : 0);
+
+      const thumb16x9 =
+        snippet?.thumbnails?.maxres?.url ||
+        snippet?.thumbnails?.medium?.url ||
+        snippet?.thumbnails?.high?.url ||
+        `https://i.ytimg.com/vi/${videoId}/mqdefault.jpg`;
+
+      tracks.push({
+        id: `yt_${videoId}`,
+        youtubeVideoId: videoId,
+        isYouTubeDirect: true,
+        showYtBadge: true,
+        title,
+        artist: channelTitle || "YouTube",
+        channelTitle: channelTitle || "YouTube",
+        rawYtTitle: title,
+        rawYtChannel: channelTitle || "YouTube",
+        language,
+        artwork: thumb16x9,
+        youtubeThumb: thumb16x9,
+        durationMs: durationSec * 1000,
+        viewCount,
+        score,
+        publishedAt: snippet?.publishedAt || "",
+        source: "youtube",
+      });
+    });
+  });
+
+  if (quotaHit) {
+    showToast("Daily YouTube limit reached, try again tomorrow");
+  }
+
+  tracks.sort((a, b) => b.score - a.score);
+  const top100 = tracks.slice(0, 100);
+  if (top100.length > 0) {
+    setMemoryAndStorageCache(`${YT_PLAYLIST_CACHE_PREFIX}${recipeId}:${language}`, top100);
+    return top100;
+  }
+
+  return getYouTubePlaylistFromCacheOrSeed(recipeId, language);
+}
+
+function matchesKeywordStrict(haystack, keyword) {
+  const kw = String(keyword || "").toLowerCase().trim();
+  if (!kw) return false;
+  if (kw.length <= 3) {
+    const escaped = kw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(`\\b${escaped}\\b`, "i").test(haystack);
+  }
+  return haystack.includes(kw);
+}
+
+function applyStrictMoodFilters(rawSongs, recipe, effectiveLang) {
   const seenIds = new Set();
   const seenMeta = new Set();
-  const filtered = [];
-  const allowRemix = recipe.id === "dj";
+  const result = [];
+
+  const allowRemix =
+    !(recipe.excludeKeywords || []).some((k) => k.toLowerCase() === "remix") &&
+    recipe.id === "dj";
+  const includeArtists = recipe.includeArtistsByLang?.[effectiveLang] || null;
+  const includeArtistNorms = includeArtists
+    ? includeArtists.map((a) => normalizeSearchText(a)).filter(Boolean)
+    : null;
+  const includeGenres = Array.isArray(recipe.includeGenres)
+    ? recipe.includeGenres.map((g) => g.toLowerCase())
+    : null;
+  const includeKeywords = Array.isArray(recipe.includeKeywords)
+    ? recipe.includeKeywords.map((k) => k.toLowerCase())
+    : null;
+  const excludeKeywords = Array.isArray(recipe.excludeKeywords)
+    ? recipe.excludeKeywords.map((k) => k.toLowerCase())
+    : [];
 
   for (const song of rawSongs || []) {
     if (!song || !song.id || !song.title || !song.artist) continue;
     if (song.language !== effectiveLang) continue;
     if (shouldDropDubbedTrack(song.title, song.album, effectiveLang)) continue;
     if (!allowRemix && isRemixSong(song)) continue;
+
+    const haystack = `${song.title || ""} ${song.album || ""} ${song.artist || ""} ${song.genre || ""}`.toLowerCase();
+    const genreLower = (song.genre || "").toLowerCase();
+
+    // 1. Exclude keywords (checked against title, album, artist, genre)
+    if (excludeKeywords.some((kw) => matchesKeywordStrict(haystack, kw))) {
+      continue;
+    }
+
+    // 2. Era check (strict original releaseDate year; never pass songs failing era)
+    if (recipe.yearMin || recipe.yearMax) {
+      const yr = song.releaseDate ? Number(String(song.releaseDate).slice(0, 4)) : 0;
+      if (!yr || yr <= 0) continue;
+      if (recipe.yearMin && yr < recipe.yearMin) continue;
+      if (recipe.yearMax && yr > recipe.yearMax) continue;
+    }
+
+    // 3. Include check (artists, genre, or keywords)
+    if (includeArtistNorms && includeArtistNorms.length > 0) {
+      const normArtist = normalizeSearchText(song.artist || "");
+      const primaryArtist = normalizeSearchText(cleanArtistForLyrics(song.artist) || "");
+      const artistMatched = includeArtistNorms.some(
+        (target) => normArtist.includes(target) || primaryArtist.includes(target)
+      );
+      if (!artistMatched) continue;
+    } else if ((includeGenres && includeGenres.length > 0) || (includeKeywords && includeKeywords.length > 0)) {
+      const genreHit = includeGenres
+        ? includeGenres.some((g) => genreLower.includes(g))
+        : false;
+      const kwHit = includeKeywords
+        ? includeKeywords.some((kw) => matchesKeywordStrict(haystack, kw))
+        : false;
+      if (!genreHit && !kwHit) continue;
+    }
 
     const cleanTitle = normalizeSearchText(cleanTrackForLyrics(song.title, "") || song.title);
     const primaryArtist = normalizeSearchText(cleanArtistForLyrics(song.artist) || song.artist);
@@ -3916,30 +4485,21 @@ function filterAndRankBigPlaylist(rawSongs, recipe, effectiveLang, seedArtists) 
 
     seenIds.add(song.id);
     if (metaKey !== "::") seenMeta.add(metaKey);
-    filtered.push(song);
+    result.push(song);
   }
 
-  let working = filtered;
-  if (recipe.yearMin || recipe.yearMax) {
-    const seedLower = seedArtists.map((a) => normalizeSearchText(a));
-    const eraMatched = working.filter((s) => {
-      if (songMatchesEraRecipe(s, recipe)) return true;
-      const art = normalizeSearchText(s.artist || "");
-      return seedLower.some((seed) => art.includes(seed));
-    });
-    if (eraMatched.length >= 6) {
-      working = eraMatched;
-    }
-  }
+  return result;
+}
 
-  const seedArtistsLower = seedArtists.map((a) => normalizeSearchText(a)).filter(Boolean);
-  working.sort(
+function filterAndRankBigPlaylist(rawSongs, recipe, effectiveLang, seedArtists) {
+  const filtered = applyStrictMoodFilters(rawSongs, recipe, effectiveLang);
+  const seedArtistsLower = (seedArtists || []).map((a) => normalizeSearchText(a)).filter(Boolean);
+  filtered.sort(
     (a, b) =>
       scoreMoodPlaylistSong(b, recipe, seedArtistsLower) -
       scoreMoodPlaylistSong(a, recipe, seedArtistsLower)
   );
-
-  return enforceMaxConsecutiveArtist(working, 3);
+  return enforceMaxConsecutiveArtist(filtered, 3);
 }
 
 function getFallbackPreferredLanguage() {
@@ -3956,6 +4516,19 @@ async function fetchBigMoodPlaylist(
 ) {
   const effectiveLang =
     language !== "All" ? language : getFallbackPreferredLanguage();
+
+  if (recipe.sourceType === "youtube") {
+    const cachedOrSeed = getYouTubePlaylistFromCacheOrSeed(recipe.id, effectiveLang);
+    if (cachedOrSeed.length > 0) {
+      const slice = cachedOrSeed.slice(0, offset + 100);
+      if (typeof onProgress === "function") onProgress(slice);
+      return slice;
+    }
+    const live = await fetchYouTubePlaylistLive(recipe.id, effectiveLang);
+    if (typeof onProgress === "function" && live.length > 0) onProgress(live);
+    return live.slice(0, offset + 100);
+  }
+
   const cacheKey = `${PLAYLIST_CACHE_PREFIX}${recipe.id}:${effectiveLang}:${offset}:${targetLimit}`;
   const cached = getMemoryOrStorageCache(cacheKey, ITUNES_CACHE_TTL_MS, true);
   if (cached && cached.length > 0) {
@@ -3964,19 +4537,19 @@ async function fetchBigMoodPlaylist(
   }
 
   const countries = effectiveLang === "English" ? ["IN", "US"] : ["IN"];
-  const seedArtists = getSeedArtistsForLanguageAndRecipe(recipe, effectiveLang);
+  const seedArtists =
+    recipe.includeArtistsByLang?.[effectiveLang] ||
+    getSeedArtistsForLanguageAndRecipe(recipe, effectiveLang);
   const pageIdx = Math.floor(offset / 100);
   const rotatedArtists =
     seedArtists.length > 0
       ? seedArtists.slice(pageIdx * 6).concat(seedArtists.slice(0, pageIdx * 6))
       : [];
 
-  const primaryMoodTerm = recipe.terms?.[0] || recipe.title.toLowerCase();
-  const shortMoodWord = primaryMoodTerm.split(/\s+/)[0] || primaryMoodTerm;
-
+  const langTerms = recipe.termsByLang?.[effectiveLang] || recipe.terms || [recipe.title.toLowerCase()];
   const querySpecs = [];
-  // 1. 4-5 "<language> <mood term>" variants
-  (recipe.terms || []).slice(0, 5).forEach((term) => {
+
+  langTerms.slice(0, 6).forEach((term) => {
     countries.forEach((country) => {
       querySpecs.push({
         term: `${effectiveLang} ${term}`,
@@ -3984,18 +4557,28 @@ async function fetchBigMoodPlaylist(
         limit: 50,
         offset: pageIdx * 25,
       });
+      if (term.length >= 4 && effectiveLang !== "English") {
+        querySpecs.push({
+          term,
+          country,
+          limit: 50,
+          offset: pageIdx * 25,
+        });
+      }
     });
   });
 
-  // 2. For seed artists (from artists.js / era seeds), search "<artist> <mood term>" and "<artist>" alone
-  rotatedArtists.slice(0, 10).forEach((artist) => {
+  const primaryShort = (langTerms[0] || "").split(/\s+/)[0] || "";
+  rotatedArtists.slice(0, 12).forEach((artist) => {
     const primaryCountry = effectiveLang === "English" ? "US" : "IN";
-    querySpecs.push({
-      term: `${artist} ${shortMoodWord}`,
-      country: primaryCountry,
-      limit: 50,
-      offset: pageIdx * 25,
-    });
+    if (!recipe.includeArtistsByLang && !recipe.yearMin && !recipe.yearMax && primaryShort) {
+      querySpecs.push({
+        term: `${artist} ${primaryShort}`,
+        country: primaryCountry,
+        limit: 50,
+        offset: pageIdx * 25,
+      });
+    }
     querySpecs.push({
       term: artist,
       country: primaryCountry,
@@ -4004,9 +4587,17 @@ async function fetchBigMoodPlaylist(
     });
   });
 
+  const seenSpecs = new Set();
+  const dedupedSpecs = querySpecs.filter((s) => {
+    const key = `${s.country}:${s.term.toLowerCase()}:${s.offset}`;
+    if (seenSpecs.has(key)) return false;
+    seenSpecs.add(key);
+    return true;
+  });
+
   const collected = [];
-  for (let i = 0; i < querySpecs.length; i += 6) {
-    const batch = querySpecs.slice(i, i + 6);
+  for (let i = 0; i < dedupedSpecs.length; i += 6) {
+    const batch = dedupedSpecs.slice(i, i + 6);
     const settled = await Promise.allSettled(
       batch.map((spec) =>
         searchItunes(spec.term, {
@@ -4064,23 +4655,33 @@ async function fetchMoodPlaylistTracks(
       : getActiveHomeAllowedLanguages(language);
   const effectiveLang = language !== "All" ? language : getFallbackPreferredLanguage();
 
-  // When "All" mixes multiple selected Profile languages, fetch & interleave across allowed languages
+  // YouTube playlists NEVER trigger live YouTube API calls when Home loads — read seed or 7d cache ONLY
+  if (recipe.sourceType === "youtube") {
+    await loadSeedPlaylistsJson();
+    if (language === "All" && activeAllowed.length > 1) {
+      const lists = activeAllowed.map((l) => getYouTubePlaylistFromCacheOrSeed(recipe.id, l));
+      return interleaveSongs(lists).slice(0, limit);
+    }
+    return getYouTubePlaylistFromCacheOrSeed(recipe.id, effectiveLang).slice(0, limit);
+  }
+
+  // Custom playlists loaded from playlists.json
+  if (recipe.sourceType === "custom" && recipe.customEntry) {
+    return resolveCustomPlaylistTracks(recipe.customEntry);
+  }
+
+  // When "All" mixes multiple selected Profile languages
   if (language === "All" && activeAllowed.length > 1) {
-    const perLangLimit = Math.max(6, Math.ceil(limit / activeAllowed.length) + 3);
-    const langsToFetch = activeAllowed.slice(0, 4);
     const perLangLists = await Promise.all(
-      langsToFetch.map((l) =>
-        fetchMoodPlaylistTracks(recipe, l, { limit: perLangLimit, offset, allowedLanguages: [l] }).catch(
+      activeAllowed.slice(0, 4).map((l) =>
+        fetchMoodPlaylistTracks(recipe, l, { limit: 25, offset, allowedLanguages: [l] }).catch(
           () => []
         )
       )
     );
     const allowedSet = new Set(activeAllowed);
     const mixed = interleaveSongs(perLangLists).filter((s) => s && allowedSet.has(s.language));
-    return seededShuffleByKey(mixed, `${recipe.id}:${recipe.title}:${activeAllowed.join(",")}`).slice(
-      0,
-      limit
-    );
+    return seededShuffleByKey(mixed, `${recipe.id}:${recipe.title}:${activeAllowed.join(",")}`);
   }
 
   // Reuse big playlist cache if already built for this mood + language
@@ -4089,42 +4690,42 @@ async function fetchMoodPlaylistTracks(
     ITUNES_CACHE_TTL_MS,
     true
   );
-  if (bigCached && bigCached.length >= 4) {
-    return seededShuffleByKey(bigCached, `${recipe.id}:${recipe.title}:${effectiveLang}`).slice(0, limit);
+  if (bigCached && bigCached.length >= (recipe.minSongs || ITUNES_PLAYLIST_MIN_SONGS)) {
+    const strictCached = applyStrictMoodFilters(bigCached, recipe, effectiveLang);
+    if (strictCached.length >= (recipe.minSongs || ITUNES_PLAYLIST_MIN_SONGS)) {
+      return strictCached;
+    }
   }
 
+  // Run enough searches so strict iTunes filters (>= 15 qualifying songs) have strong coverage
   const country = getCountryForLanguage(effectiveLang);
-  const queries = [];
-  const pageIdx = Math.floor(offset / Math.max(1, limit));
+  const queryTerms = [];
+  const eraOrIncludeArtists =
+    recipe.includeArtistsByLang?.[effectiveLang] ||
+    recipe.eraArtistsByLang?.[effectiveLang] ||
+    [];
 
-  const eraArtists = recipe.eraArtistsByLang?.[effectiveLang] || [];
-  if (eraArtists.length > 0) {
-    const first = eraArtists[(pageIdx * 2) % eraArtists.length];
-    const second = eraArtists[(pageIdx * 2 + 1) % eraArtists.length];
-    queries.push(first);
-    if (second !== first) queries.push(second);
-  }
-  if (recipe.id === "folk" && effectiveLang === "Telugu") {
-    const folkPool = ["janapada", "Mangli", "Ram Miriyala", "Madhu Priya"];
-    queries.push(
-      folkPool[(pageIdx * 2) % folkPool.length],
-      folkPool[(pageIdx * 2 + 1) % folkPool.length]
-    );
+  if (eraOrIncludeArtists.length > 0) {
+    eraOrIncludeArtists.slice(0, 4).forEach((artist) => queryTerms.push(artist));
   } else {
-    (recipe.terms || []).slice(0, 2).forEach((term) => {
-      queries.push(`${effectiveLang} ${term}`);
+    const langTerms = recipe.termsByLang?.[effectiveLang] || recipe.terms || [recipe.title.toLowerCase()];
+    langTerms.slice(0, 3).forEach((t) => {
+      if (effectiveLang !== "English" && !t.includes(" ") && t.length >= 4) {
+        queryTerms.push(t);
+      } else {
+        queryTerms.push(effectiveLang === "English" ? t : `${effectiveLang} ${t}`);
+      }
     });
   }
 
-  const activeQueries = queries.slice(0, 2);
-  const itunesReqs = activeQueries.map((q) =>
+  const itunesReqs = [...new Set(queryTerms)].slice(0, 4).map((q) =>
     searchItunes(q, {
       country,
       filterLanguage: effectiveLang,
-      limit,
+      limit: 50,
       offset,
       timeoutMs: SEARCH_TIMEOUT_MS,
-      logContext: `Mood-${recipe.id}-${effectiveLang}`,
+      logContext: `MoodStrict-${recipe.id}-${effectiveLang}`,
     }).catch(() => [])
   );
 
@@ -4132,9 +4733,10 @@ async function fetchMoodPlaylistTracks(
   const rawCombined = interleaveSongs(
     settled.filter((r) => r.status === "fulfilled").map((r) => r.value || [])
   );
-  const seedArtists = getSeedArtistsForLanguageAndRecipe(recipe, effectiveLang);
-  const ranked = filterAndRankBigPlaylist(rawCombined, recipe, effectiveLang, seedArtists);
-  return seededShuffleByKey(ranked, `${recipe.id}:${recipe.title}:${effectiveLang}`);
+  const seedArtists =
+    recipe.includeArtistsByLang?.[effectiveLang] ||
+    getSeedArtistsForLanguageAndRecipe(recipe, effectiveLang);
+  return filterAndRankBigPlaylist(rawCombined, recipe, effectiveLang, seedArtists);
 }
 
 const BANNED_COVER_WORDS_RE = /\b(version|dubbed|mix|hits|compilation|various)\b/i;
@@ -4153,27 +4755,62 @@ function getUsedMoodCoverUrlsOnScreen(excludeSection = null) {
   return used;
 }
 
-function selectPlaylistSingleCover(recipe, songs, language, usedUrlsSet, size = 300) {
-  if (PLAYLIST_COVER_MODE === "text") return "";
+function escapeXmlForSvg(str) {
+  return String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
 
-  const allowedLangs = getActiveHomeAllowedLanguages(language);
-  const allowedSet = new Set(allowedLangs);
-  const cacheScope =
-    language !== "All" ? language : `all:${allowedLangs.slice().sort().join("+")}`;
-  const cacheKey = `${PLAYLIST_COVER_CACHE_PREFIX}${recipe.id}:${cacheScope}`;
-  const cached = getMemoryOrStorageCache(cacheKey, PLAYLIST_COVER_TTL_MS, true);
-  if (cached && typeof cached === "string") {
-    const sized = sizeItunesUrl(cached, size);
-    const norm = normalizeCoverKey(sized);
-    if (norm && !usedUrlsSet.has(norm)) {
-      return sized;
+function createGeneratedPlaylistSvgUrl(title) {
+  const words = String(title || "Playlist").trim().split(/\s+/);
+  const lines = [];
+  let current = "";
+  for (const w of words) {
+    if ((current + " " + w).trim().length <= 13) {
+      current = (current + " " + w).trim();
+    } else {
+      if (current) lines.push(current);
+      current = w;
     }
   }
+  if (current) lines.push(current);
+  const displayLines = lines.slice(0, 3);
+  const baseY = 205 - (displayLines.length - 1) * 32;
+  const textEls = displayLines
+    .map(
+      (line, idx) =>
+        `<text x="24" y="${baseY + idx * 34}" fill="#ffffff" font-family="Plus Jakarta Sans,system-ui,sans-serif" font-size="28" font-weight="800">${escapeXmlForSvg(line)}</text>`
+    )
+    .join("");
 
-  const top10 = (songs || []).slice(0, 10);
-  for (const s of top10) {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 300" width="300" height="300"><defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#050505"/><stop offset="65%" stop-color="#2c1205"/><stop offset="100%" stop-color="#F56310"/></linearGradient></defs><rect width="300" height="300" fill="url(#bg)"/><g stroke="#ffffff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round" opacity="0.92"><path d="M44 92V44l42-8v48"/><circle cx="36" cy="92" r="10"/><circle cx="78" cy="84" r="10"/></g>${textEls}</svg>`;
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
+
+function selectPlaylistSingleCover(recipe, songs, language, usedUrlsSet, size = 300) {
+  const validSongs = Array.isArray(songs) ? songs : [];
+
+  // (a) YouTube playlist: first item's 16:9 thumbnail inside square glass box
+  if (recipe.sourceType === "youtube") {
+    const firstYt = validSongs.find((s) => s && (s.youtubeThumb || s.artwork));
+    const ytThumb = firstYt?.youtubeThumb || firstYt?.artwork || "";
+    if (ytThumb) {
+      return { url: ytThumb, isYt: true };
+    }
+    return { url: createGeneratedPlaylistSvgUrl(recipe.title), isYt: false };
+  }
+
+  // (b) iTunes / custom playlist: best-ranked song that PASSED filters, unique per card
+  const allowedLangs = getActiveHomeAllowedLanguages(language);
+  const allowedSet = new Set(allowedLangs);
+  const filteredSongs = applyStrictMoodFilters
+    ? validSongs.filter((s) => s && (!s.language || allowedSet.has(s.language)))
+    : validSongs;
+
+  for (const s of filteredSongs) {
     if (!s) continue;
-    if (s.language && !allowedSet.has(s.language)) continue;
     if (BANNED_COVER_WORDS_RE.test(s.album || "")) continue;
 
     const rawUrl = getPrimaryCoverUrl(s, size);
@@ -4181,71 +4818,79 @@ function selectPlaylistSingleCover(recipe, songs, language, usedUrlsSet, size = 
     const norm = normalizeCoverKey(rawUrl);
     if (!norm || usedUrlsSet.has(norm)) continue;
 
-    setMemoryAndStorageCache(cacheKey, rawUrl);
-    return rawUrl;
+    return { url: rawUrl, isYt: false };
   }
 
-  return "";
+  // (c) Generated black-to-orange SVG cover fallback (no blank text tiles)
+  return { url: createGeneratedPlaylistSvgUrl(recipe.title), isYt: false };
 }
 
-function renderMoodTextTile(containerEl, titleText) {
+function renderPlaylistSingleCoverInto(containerEl, titleText, coverSpec) {
   containerEl.innerHTML = "";
-  const tile = document.createElement("div");
-  tile.className = "mood-text-tile";
+  const coverObj =
+    typeof coverSpec === "string"
+      ? { url: coverSpec || createGeneratedPlaylistSvgUrl(titleText), isYt: false }
+      : coverSpec || { url: createGeneratedPlaylistSvgUrl(titleText), isYt: false };
 
-  const heading = document.createElement("span");
-  heading.className = "mood-text-tile-title";
-  heading.textContent = titleText;
-
-  const line = document.createElement("span");
-  line.className = "mood-text-tile-line";
-  line.setAttribute("aria-hidden", "true");
-
-  tile.append(heading, line);
-  containerEl.appendChild(tile);
-}
-
-function renderPlaylistSingleCoverInto(containerEl, titleText, coverUrl) {
-  containerEl.innerHTML = "";
-  if (!coverUrl) {
-    renderMoodTextTile(containerEl, titleText);
-    return;
-  }
+  containerEl.classList.toggle("is-yt-cover", Boolean(coverObj.isYt));
   const img = document.createElement("img");
-  attachLazyFadeImg(img, coverUrl, { alt: titleText });
+  attachLazyFadeImg(img, coverObj.url, { alt: titleText });
   containerEl.appendChild(img);
 }
 
-function renderMoodCardsRowInto(section, recipes, lang, songsMap = {}) {
+function renderMoodCardsRowInto(section, recipes, lang, songsMap = null) {
   const row = section.querySelector(".horiz-row");
   if (!row) return;
   row.innerHTML = "";
 
   const allowedLangs = getActiveHomeAllowedLanguages(lang);
+  const isLoadedMap = songsMap !== null && typeof songsMap === "object";
   const usedCoverUrls = getUsedMoodCoverUrlsOnScreen(section);
   const fragment = document.createDocumentFragment();
+  let visibleCount = 0;
+
   recipes.forEach((recipe) => {
+    const rawList = isLoadedMap ? songsMap[recipe.id] : null;
+    const songsForCard = Array.isArray(rawList)
+      ? recipe.sourceType === "youtube"
+        ? rawList
+        : filterByLanguages(rawList, allowedLangs)
+      : [];
+
+    // Strict visibility rule: hide iTunes/custom cards when fewer than minSongs survive
+    if (isLoadedMap && recipe.sourceType !== "youtube") {
+      const minRequired =
+        recipe.sourceType === "custom"
+          ? CUSTOM_PLAYLIST_MIN_SONGS
+          : recipe.minSongs || ITUNES_PLAYLIST_MIN_SONGS;
+      if (songsForCard.length < minRequired) {
+        state.hiddenMoodCards.push({
+          id: recipe.id,
+          title: recipe.title,
+          language: lang,
+          surviving: songsForCard.length,
+          required: minRequired,
+        });
+        return;
+      }
+    }
+
+    const coverObj = selectPlaylistSingleCover(recipe, songsForCard, lang, usedCoverUrls, 300);
+    if (coverObj.url && !coverObj.url.startsWith("data:image/svg")) {
+      usedCoverUrls.add(normalizeCoverKey(coverObj.url));
+    }
+
     const card = document.createElement("button");
     card.type = "button";
     card.className = "mood-card";
     card.dataset.moodId = recipe.id;
-
-    const filteredSongs = filterByLanguages(songsMap[recipe.id] || [], allowedLangs);
-    const orderedSongs =
-      filteredSongs.length > 0
-        ? seededShuffleByKey(filteredSongs, `${recipe.id}:${recipe.title}:${lang}`)
-        : [];
-    const coverUrl = selectPlaylistSingleCover(recipe, orderedSongs, lang, usedCoverUrls, 300);
-    if (coverUrl) {
-      usedCoverUrls.add(normalizeCoverKey(coverUrl));
-      card.dataset.coverUrl = coverUrl;
-    } else {
-      delete card.dataset.coverUrl;
+    if (coverObj.url && !coverObj.url.startsWith("data:image/svg")) {
+      card.dataset.coverUrl = coverObj.url;
     }
 
     const coverBox = document.createElement("div");
     coverBox.className = "mood-cover-box";
-    renderPlaylistSingleCoverInto(coverBox, recipe.title, coverUrl);
+    renderPlaylistSingleCoverInto(coverBox, recipe.title, coverObj);
 
     const meta = document.createElement("div");
     meta.className = "mood-card-meta";
@@ -4258,27 +4903,58 @@ function renderMoodCardsRowInto(section, recipes, lang, songsMap = {}) {
 
     meta.append(title, sub);
     card.append(coverBox, meta);
-    card.addEventListener("click", () => openMoodPlaylistPage(recipe.id, lang));
+    card.addEventListener("click", () =>
+      openMoodPlaylistPage(recipe.id, lang, {
+        chosenCover: coverObj,
+        customPlaylist: recipe.customEntry || null,
+        initialSongs: songsForCard,
+      })
+    );
     fragment.appendChild(card);
+    visibleCount += 1;
   });
 
+  if (isLoadedMap && visibleCount === 0) {
+    section.hidden = true;
+    return;
+  }
+
+  section.hidden = false;
   row.appendChild(fragment);
   section.dataset.hasRenderedContent = "1";
 }
 
-async function openMoodPlaylistPage(recipeId, language = "Telugu", { fromRestore = false } = {}) {
-  const recipe = MOOD_RECIPES.find((r) => r.id === recipeId) || MOOD_RECIPES[0];
-  const token = ++state.playlistPageState.token;
+async function openMoodPlaylistPage(
+  recipeId,
+  language = "Telugu",
+  { fromRestore = false, chosenCover = null, customPlaylist = null, initialSongs = null } = {}
+) {
+  let recipe = MOOD_RECIPES.find((r) => r.id === recipeId);
+  if (!recipe && customPlaylist) {
+    recipe = {
+      id: recipeId,
+      group: "chill",
+      sourceType: "custom",
+      title: customPlaylist.name,
+      sub: `${customPlaylist.language} • Hand-picked`,
+      minSongs: CUSTOM_PLAYLIST_MIN_SONGS,
+      customEntry: customPlaylist,
+    };
+  }
+  if (!recipe) recipe = MOOD_RECIPES[0];
 
+  const token = ++state.playlistPageState.token;
   state.playlistPageState.recipe = recipe;
   state.playlistPageState.language = language;
   state.playlistPageState.songs = [];
   state.playlistPageState.offset = 0;
+  state.playlistPageState.chosenCover = chosenCover;
+  state.playlistPageState.customPlaylist = customPlaylist;
 
   if (!fromRestore) {
     pushScreenToStack({
       type: "playlist",
-      params: { recipeId: recipe.id, language },
+      params: { recipeId: recipe.id, language, chosenCover, customPlaylist },
     });
   } else {
     syncOverlayVisibility();
@@ -4286,8 +4962,10 @@ async function openMoodPlaylistPage(recipeId, language = "Telugu", { fromRestore
 
   dom.playlistPageTitle.textContent = recipe.title;
   dom.playlistPageSub.textContent = `${language} • ${recipe.sub}`;
-  const initCover = selectPlaylistSingleCover(recipe, [], language, new Set(), 600);
-  renderPlaylistSingleCoverInto(dom.playlistCollage, recipe.title, initCover);
+  const headerCover =
+    chosenCover ||
+    selectPlaylistSingleCover(recipe, initialSongs || [], language, new Set(), 600);
+  renderPlaylistSingleCoverInto(dom.playlistCollage, recipe.title, headerCover);
   dom.playlistEmpty.hidden = true;
   dom.playlistLoadMoreWrap.hidden = true;
   dom.playlistTracksList.innerHTML = createTrackSkeletonsMarkup(6);
@@ -4309,7 +4987,7 @@ async function loadMorePlaylistTracks() {
 }
 
 async function loadPlaylistPageBatch(token, { append = false } = {}) {
-  const { recipe, language, offset } = state.playlistPageState;
+  const { recipe, language, offset, chosenCover } = state.playlistPageState;
   const effectiveLang =
     language !== "All" ? language : getFallbackPreferredLanguage();
 
@@ -4320,28 +4998,35 @@ async function loadPlaylistPageBatch(token, { append = false } = {}) {
       : batch;
     state.playlistPageState.songs = merged;
     dom.playlistPageSub.textContent = `${effectiveLang} • ${recipe.sub} • ${merged.length} songs`;
-    const singleCover = selectPlaylistSingleCover(recipe, merged, effectiveLang, new Set(), 600);
-    renderPlaylistSingleCoverInto(dom.playlistCollage, recipe.title, singleCover);
+    const headerCover =
+      chosenCover ||
+      selectPlaylistSingleCover(recipe, merged, effectiveLang, new Set(), 600);
+    renderPlaylistSingleCoverInto(dom.playlistCollage, recipe.title, headerCover);
     renderAlbumTrackList(dom.playlistTracksList, merged, { sequentialNumbers: true });
     dom.playlistEmpty.hidden = merged.length > 0;
   };
 
   try {
+    await loadSeedPlaylistsJson();
     const prevLen = state.playlistPageState.songs.length;
-    const batch = await fetchBigMoodPlaylist(recipe, language, {
-      offset,
-      targetLimit: 100,
-      onProgress: (partialBatch) => {
-        if (!append || partialBatch.length > 0) {
-          applySongs(partialBatch);
-        }
-      },
-    });
+    const batch =
+      recipe.sourceType === "custom"
+        ? await resolveCustomPlaylistTracks(recipe.customEntry)
+        : await fetchBigMoodPlaylist(recipe, language, {
+            offset,
+            targetLimit: 100,
+            onProgress: (partialBatch) => {
+              if (!append || partialBatch.length > 0) {
+                applySongs(partialBatch);
+              }
+            },
+          });
     if (token !== state.playlistPageState.token) return;
 
     applySongs(batch);
     const added = state.playlistPageState.songs.length - prevLen;
-    dom.playlistLoadMoreWrap.hidden = batch.length === 0 || (append && added === 0);
+    dom.playlistLoadMoreWrap.hidden =
+      recipe.sourceType === "custom" || batch.length === 0 || (append && added === 0);
   } catch (err) {
     if (token !== state.playlistPageState.token) return;
     if (!append && state.playlistPageState.songs.length === 0) {
@@ -4774,7 +5459,7 @@ function buildHomeDescriptors(chipLang) {
     });
   }
 
-  // 4. Mood cards for the selected language
+  // 4. Mood cards + hand-picked playlists.json cards for the selected languages
   const groupOrder = moodHint?.id === "sad" ? ["nostalgia", "chill", "energy"] : ["chill", "nostalgia", "energy"];
   groupOrder.forEach((groupKey) => {
     let groupRecipes = MOOD_RECIPES.filter((r) => r.group === groupKey);
@@ -4784,25 +5469,81 @@ function buildHomeDescriptors(chipLang) {
         groupRecipes = [groupRecipes[idx], ...groupRecipes.slice(0, idx), ...groupRecipes.slice(idx + 1)];
       }
     }
-    descriptors.push({
+    const sectionObj = {
       key: `mood-cards:${groupKey}:${chipLang}:${allowedLangs.join("+")}`,
       title: titles[groupKey],
       kind: "lazy-mood-cards",
       recipes: groupRecipes,
       lang: chipLang,
       loader: async () => {
+        let activeRecipes = [...groupRecipes];
+        if (groupKey === "chill") {
+          const customList = await loadCustomPlaylistsJson();
+          const matchingCustom = (customList || []).filter(
+            (c) =>
+              c &&
+              c.name &&
+              Array.isArray(c.songs) &&
+              c.songs.length >= CUSTOM_PLAYLIST_MIN_SONGS &&
+              allowedSet.has(c.language)
+          );
+          matchingCustom.forEach((entry, idx) => {
+            activeRecipes.push({
+              id: `custom:${idx}:${normalizeSearchText(entry.name)}`,
+              group: "chill",
+              sourceType: "custom",
+              title: entry.name,
+              sub: `${entry.language} • Hand-picked`,
+              minSongs: CUSTOM_PLAYLIST_MIN_SONGS,
+              customEntry: entry,
+            });
+          });
+          sectionObj.recipes = activeRecipes;
+        }
+
         const entries = await Promise.all(
-          groupRecipes.map(async (recipe) => {
+          activeRecipes.map(async (recipe) => {
             const songs = await fetchMoodPlaylistTracks(recipe, chipLang, {
-              limit: 15,
+              limit: 25,
               allowedLanguages: allowedLangs,
             }).catch(() => []);
-            return [recipe.id, filterByLanguages(songs, allowedLangs)];
+            const filtered =
+              recipe.sourceType === "youtube"
+                ? songs
+                : filterByLanguages(songs, allowedLangs);
+            return [recipe.id, filtered];
           })
         );
         return Object.fromEntries(entries);
       },
-    });
+    };
+    descriptors.push(sectionObj);
+  });
+
+  // 4b. Dedicated YouTube seed/cache rows: DJ Songs & Folk and Janapada (NO live YT calls on Home)
+  const ytDjLang = allowedSet.has("Telugu") ? "Telugu" : effectiveLang;
+  descriptors.push({
+    key: `yt-seed-dj:${ytDjLang}:${chipLang}`,
+    title: `${ytDjLang} DJ Songs`,
+    subtitleLabel: "YouTube • Seed & 7d cache",
+    kind: "lazy-songs",
+    onSeeAll: () => openMoodPlaylistPage("dj", ytDjLang),
+    loader: async () => {
+      await loadSeedPlaylistsJson();
+      return getYouTubePlaylistFromCacheOrSeed("dj", ytDjLang).slice(0, 15);
+    },
+  });
+
+  descriptors.push({
+    key: `yt-seed-folk:${ytDjLang}:${chipLang}`,
+    title: "Folk and Janapada",
+    subtitleLabel: "YouTube • Seed & 7d cache",
+    kind: "lazy-songs",
+    onSeeAll: () => openMoodPlaylistPage("folk", ytDjLang),
+    loader: async () => {
+      await loadSeedPlaylistsJson();
+      return getYouTubePlaylistFromCacheOrSeed("folk", ytDjLang).slice(0, 15);
+    },
   });
 
   // 5. Trending
@@ -5071,6 +5812,10 @@ async function hydrateHomeDescriptor(
       section.dataset.renderSig = nextSig;
     });
 
+    if (section.hidden && typeof onHiddenCallback === "function") {
+      onHiddenCallback();
+    }
+
     saveHomeSnapshot(chipLang, [...snapshotStore.values()]);
   } catch {
     // Do not block rendering on any row failure
@@ -5188,8 +5933,8 @@ async function renderHomeScreen({ forceRefresh = false, preserveScroll = false }
         section.dataset.renderSig = getRowRenderSignature("artists", cached.items);
       }
     } else if (desc.kind === "lazy-mood-cards" && section.dataset.hasRenderedContent !== "1") {
-      // Render mood tiles immediately before covers resolve
-      renderMoodCardsRowInto(section, desc.recipes, desc.lang, {});
+      // Render playlist placeholders before strict filters finish evaluating
+      renderMoodCardsRowInto(section, desc.recipes, desc.lang, null);
     }
 
     sectionsByKey.set(desc.key, section);
@@ -5483,8 +6228,9 @@ function bindCoverElement(imgEl, wrapEl, song, { size = 300 } = {}) {
 }
 
 function buildSongCardElement(song, list, index) {
+  const isYtDirect = Boolean(song.isYouTubeDirect && song.showYtBadge !== false);
   const card = document.createElement("article");
-  card.className = "album-card";
+  card.className = `album-card${isYtDirect ? " is-yt-card" : ""}`;
   card.dataset.songId = song.id;
   if (state.currentSong?.id === song.id) {
     card.classList.add("is-playing");
@@ -5529,7 +6275,17 @@ function buildSongCardElement(song, list, index) {
   });
 
   const favBtn = createCardFavButton(song);
-  card.append(trigger, artistBtn, favBtn);
+  if (isYtDirect) {
+    const artistRow = document.createElement("div");
+    artistRow.className = "card-artist-row";
+    const ytBadge = document.createElement("span");
+    ytBadge.className = "yt-badge";
+    ytBadge.textContent = "YouTube";
+    artistRow.append(artistBtn, ytBadge);
+    card.append(trigger, artistRow, favBtn);
+  } else {
+    card.append(trigger, artistBtn, favBtn);
+  }
   return card;
 }
 
@@ -6587,16 +7343,30 @@ function renderAlbumTrackList(container, tracks, { sequentialNumbers = false } =
   const fragment = document.createDocumentFragment();
 
   tracks.forEach((song, index) => {
+    const isYtDirect = Boolean(song.isYouTubeDirect && song.showYtBadge !== false);
     const row = document.createElement("article");
-    row.className = "track-row";
+    row.className = `track-row${isYtDirect ? " has-art is-yt-row" : ""}`;
     row.dataset.songId = song.id;
     if (state.currentSong?.id === song.id) {
       row.classList.add("is-playing");
     }
 
-    const numEl = document.createElement("span");
-    numEl.className = "album-track-num";
-    numEl.textContent = String(sequentialNumbers ? index + 1 : song.trackNumber || index + 1);
+    let leadingEl;
+    if (isYtDirect) {
+      const artWrap = document.createElement("span");
+      artWrap.className = "track-row-art-wrap";
+      artWrap.addEventListener("click", () => playFromList(tracks, index));
+      const img = document.createElement("img");
+      img.className = "track-row-art";
+      artWrap.appendChild(img);
+      bindCoverElement(img, artWrap, song);
+      leadingEl = artWrap;
+    } else {
+      const numEl = document.createElement("span");
+      numEl.className = "album-track-num";
+      numEl.textContent = String(sequentialNumbers ? index + 1 : song.trackNumber || index + 1);
+      leadingEl = numEl;
+    }
 
     const meta = document.createElement("div");
     meta.className = "track-row-meta";
@@ -6628,6 +7398,12 @@ function renderAlbumTrackList(container, tracks, { sequentialNumbers = false } =
 
     const endWrap = document.createElement("div");
     endWrap.className = "track-row-end";
+    if (isYtDirect) {
+      const badge = document.createElement("span");
+      badge.className = "yt-badge";
+      badge.textContent = "YouTube";
+      endWrap.appendChild(badge);
+    }
     endWrap.appendChild(createEqualizerElement());
 
     const durEl = document.createElement("span");
@@ -6641,7 +7417,7 @@ function renderAlbumTrackList(container, tracks, { sequentialNumbers = false } =
     });
 
     const favBtn = createCardFavButton(song, "list-fav-btn");
-    row.append(numEl, meta, endWrap, favBtn);
+    row.append(leadingEl, meta, endWrap, favBtn);
     fragment.appendChild(row);
   });
 
@@ -6686,7 +7462,11 @@ function renderBrowseCategoryTiles() {
 
     btn.append(title, sub);
     btn.addEventListener("click", () => {
-      openCategorySheet(cat.id, "All", { showLangBar: true });
+      if (cat.id === "dj" || cat.id === "folk" || cat.id === "mass") {
+        openMoodPlaylistPage(cat.id, getFallbackPreferredLanguage());
+      } else {
+        openCategorySheet(cat.id, "All", { showLangBar: true });
+      }
     });
     fragment.appendChild(btn);
   });
@@ -8224,8 +9004,9 @@ function renderTrackList(container, songs) {
   const fragment = document.createDocumentFragment();
 
   songs.forEach((song, index) => {
+    const isYtDirect = Boolean(song.isYouTubeDirect && song.showYtBadge !== false);
     const row = document.createElement("article");
-    row.className = "track-row has-art";
+    row.className = `track-row has-art${isYtDirect ? " is-yt-row" : ""}`;
     if (container === dom.searchList) {
       row.classList.add("is-search-stagger");
       row.style.setProperty("--row-i", String(Math.min(index, 7)));
@@ -10301,6 +11082,10 @@ function resetLyricsState(song) {
   dom.lyricsRetryForm.hidden = true;
   if (dom.lyricsPasteForm) dom.lyricsPasteForm.hidden = true;
   if (dom.lyricsPasteInput) dom.lyricsPasteInput.value = "";
+  if (song?.isYouTubeDirect && song?.showYtBadge !== false) {
+    showUnavailableLyrics("Lyrics search for YouTube songs");
+    return;
+  }
   dom.lyricsStatusLabel.textContent = "Tap Lyrics to load";
   dom.lyricsContent.innerHTML = "";
 }
@@ -10357,6 +11142,10 @@ async function fetchLyricsForSong(
   { overrideTrack = null, overrideArtist = null, bypassCache = false } = {}
 ) {
   if (!ENABLE_LYRICS) return;
+  if (song?.isYouTubeDirect && song?.showYtBadge !== false && overrideTrack === null) {
+    showUnavailableLyrics("Lyrics search for YouTube songs");
+    return;
+  }
   const movieName = extractMovieName(song.title, song.album);
   const trackName =
     overrideTrack !== null
