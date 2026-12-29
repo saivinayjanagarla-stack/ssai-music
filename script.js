@@ -2,6 +2,7 @@ const API_KEY = "AIzaSyCLSvVjeJkynT6AtI_6ozcceDCOSJQdbXk";
 const ENABLE_LYRICS = true;
 const GOOGLE_CLIENT_ID = "912116604015-o8215298qm8ghc9t6md1k5hvfhrmcmon.apps.googleusercontent.com";
 const PLAYLIST_COVER_MODE = "single";
+const RECENT_MIN_LISTEN = 0.9;
 
 const CHIP_LANGUAGES = ["All", "Telugu", "Hindi", "Tamil", "English"];
 const ALLOWED_LANGUAGES = new Set(["Telugu", "Hindi", "Tamil", "English"]);
@@ -91,6 +92,9 @@ const LYRICS_CACHE_PREFIX = "swara_lyrics_v5:";
 const LYRICS_OFFSET_PREFIX = "swara_lyrics_offset_v1:";
 const NP_MODE_KEY = "swara_np_mode_v1";
 const HISTORY_KEY = "swara_history_v3";
+const RECENTLY_PLAYED_KEY = "ssai-recent";
+const PREFERRED_LANGUAGES_KEY = "ssai-languages";
+const HOME_LANG_CHIP_SESSION_KEY = "ssai_home_lang_chip_v1";
 const FAVORITES_KEY = "swara_favorites_v3";
 const SAVED_ALBUMS_KEY = "swara_saved_albums_v1";
 const FOLLOWED_ARTISTS_KEY = "swara_followed_artists_v1";
@@ -156,15 +160,57 @@ const requestPoolWaiters = [];
 let activeNetworkRequests = 0;
 let jsonpSeq = 0;
 
+function loadPreferredLanguagesState() {
+  try {
+    const raw = localStorage.getItem(PREFERRED_LANGUAGES_KEY);
+    if (raw === null) {
+      return { needsOnboarding: true, languages: [...STARTER_LANGUAGES] };
+    }
+    const parsed = JSON.parse(raw);
+    const valid = Array.isArray(parsed)
+      ? parsed.filter((l) => ALLOWED_LANGUAGES.has(l))
+      : [];
+    if (valid.length === 0) {
+      return { needsOnboarding: true, languages: [...STARTER_LANGUAGES] };
+    }
+    return { needsOnboarding: false, languages: [...new Set(valid)] };
+  } catch {
+    return { needsOnboarding: true, languages: [...STARTER_LANGUAGES] };
+  }
+}
+
+function loadSessionHomeLanguage(preferredList) {
+  try {
+    const saved = sessionStorage.getItem(HOME_LANG_CHIP_SESSION_KEY);
+    if (!saved || saved === "All") return "All";
+    if (preferredList.includes(saved)) return saved;
+  } catch {
+    // Ignore
+  }
+  return "All";
+}
+
+const initialLangState = loadPreferredLanguagesState();
+
 const state = {
   activeNav: "home", // "home" | "search" | "library" | "profile"
   libraryTab: "songs", // "songs" | "albums" | "artists"
-  selectedLanguage: "All",
+  preferredLanguages: initialLangState.languages,
+  needsLangOnboarding: initialLangState.needsOnboarding,
+  selectedLanguage: loadSessionHomeLanguage(initialLangState.languages),
   history: loadJsonArray(HISTORY_KEY),
+  recentlyPlayed: loadJsonArray(RECENTLY_PLAYED_KEY),
   favorites: loadJsonArray(FAVORITES_KEY),
   savedAlbums: loadJsonArray(SAVED_ALBUMS_KEY),
   followedArtists: loadJsonArray(FOLLOWED_ARTISTS_KEY),
   pickedArtists: loadJsonArray(PICKED_ARTISTS_KEY),
+  listenTracker: {
+    songId: "",
+    listenedSeconds: 0,
+    lastTickMs: 0,
+    thresholdRecordedForCurrentPlay: false,
+    pollTimer: null,
+  },
   screenStack: [], // { type: "artist"|"album"|"category", params: object }
   isHandlingPopState: false,
   searchSongs: [],
@@ -182,7 +228,8 @@ const state = {
   pendingSearchSongs: null,
   artistsTab: {
     group: "All",
-    language: "All",
+    language: initialLangState.languages.length === 1 ? initialLangState.languages[0] : "All",
+    usePreferredDefault: true,
     query: "",
   },
   playlistPageState: {
@@ -353,6 +400,13 @@ const dom = {
   profileTopLang: document.getElementById("profile-top-lang"),
   profileTotalPlays: document.getElementById("profile-total-plays"),
   profileTopArtists: document.getElementById("profile-top-artists"),
+  profileLangChips: document.getElementById("profile-lang-chips"),
+  profileLangWarning: document.getElementById("profile-lang-warning"),
+  langOnboardingModal: document.getElementById("lang-onboarding-modal"),
+  onboardingLangChips: document.getElementById("onboarding-lang-chips"),
+  onboardingLangWarning: document.getElementById("onboarding-lang-warning"),
+  onboardingContinueBtn: document.getElementById("onboarding-continue-btn"),
+  clearRecentBtn: document.getElementById("clear-recent-btn"),
   ytConnectCard: document.getElementById("yt-connect-card"),
   ytDisconnectedPanel: document.getElementById("yt-disconnected-panel"),
   ytConnectBtn: document.getElementById("yt-connect-btn"),
@@ -549,6 +603,7 @@ function initSplashIntro() {
     document.documentElement.classList.add("splash-done");
     document.documentElement.classList.remove("splash-active");
     splash.hidden = true;
+    showLangOnboardingIfNeeded();
     return;
   }
 
@@ -607,6 +662,7 @@ function initSplashIntro() {
     cleanupTimer = setTimeout(() => {
       document.documentElement.classList.add("splash-done");
       splash.hidden = true;
+      showLangOnboardingIfNeeded();
     }, hideDelay);
   };
 
@@ -620,7 +676,9 @@ function init() {
   initSplashIntro();
   updateGreeting();
   renderLanguageChips();
+  renderAllLanguagePickers();
   renderBrowseCategoryTiles();
+  initSearchPlaceholdersTypewriter();
   setNowPlayingMode(state.npMode, { persist: false });
   setPlayButtonState("play");
   bindPreviewAudioEvents();
@@ -867,11 +925,39 @@ function bindEvents() {
   dom.libTabArtists.addEventListener("click", () => switchLibraryTab("artists"));
 
   // Profile actions
+  dom.onboardingContinueBtn?.addEventListener("click", () => {
+    saveJson(PREFERRED_LANGUAGES_KEY, state.preferredLanguages);
+    state.needsLangOnboarding = false;
+    if (dom.langOnboardingModal) dom.langOnboardingModal.hidden = true;
+    syncArtistsDefaultLangFromPreferred();
+    renderLanguageChips();
+    renderAllLanguagePickers();
+    clearStorageByPrefix(HOME_SNAPSHOT_PREFIX);
+    renderHomeScreen({ forceRefresh: true });
+  });
+  dom.clearRecentBtn?.addEventListener("click", () => {
+    state.recentlyPlayed = [];
+    try {
+      localStorage.removeItem(RECENTLY_PLAYED_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+    updateLibraryUI();
+    clearStorageByPrefix(HOME_SNAPSHOT_PREFIX);
+    renderHomeScreen({ forceRefresh: false, preserveScroll: true });
+    showToast("Recently played cleared");
+  });
   dom.ytConnectBtn?.addEventListener("click", connectYouTubeAccount);
   dom.ytDisconnectBtn?.addEventListener("click", disconnectAndDeleteYouTubeData);
   dom.clearAllDataBtn.addEventListener("click", () => {
     state.history = [];
     saveJson(HISTORY_KEY, []);
+    state.recentlyPlayed = [];
+    try {
+      localStorage.removeItem(RECENTLY_PLAYED_KEY);
+    } catch {
+      // Ignore storage errors
+    }
     memoryCatalogCache.clear();
     clearStorageByPrefix(ITUNES_CACHE_PREFIX);
     clearStorageByPrefix(DEEZER_CACHE_PREFIX);
@@ -1032,6 +1118,7 @@ function bindPreviewAudioEvents() {
       state.isPlaying = true;
       setPlayButtonState("pause");
       startProgressPolling();
+      startListenTracker();
       if (state.npMode === "lyrics" && state.lyrics.status === "synced") {
         startLyricsPolling();
       }
@@ -1043,20 +1130,335 @@ function bindPreviewAudioEvents() {
       state.isPlaying = false;
       setPlayButtonState("play");
       stopProgressPolling();
+      stopListenTracker();
       stopLyricsPolling();
     }
   });
 
   audio.addEventListener("ended", () => {
     if (state.playbackSource === "preview") {
+      finalizeListenTrackerOnNaturalEnd();
       state.isPlaying = false;
       setPlayButtonState("play");
       stopProgressPolling();
+      stopListenTracker();
       stopLyricsPolling();
       refreshHomeRecommendationsQuietly();
       playNext(true);
     }
   });
+}
+
+/* ---------- Animated Search Bar & Listen Tracker Helpers ---------- */
+
+const SEARCH_TYPEWRITER_PHRASES = [
+  "Search songs",
+  "Search artists",
+  "Search albums",
+  "Try Anirudh",
+  "Try Arijit Singh",
+];
+
+function isSearchInputActiveOrFilled(inputEl) {
+  if (!inputEl) return false;
+  return document.activeElement === inputEl || inputEl.value.trim().length > 0;
+}
+
+function initSearchPlaceholdersTypewriter() {
+  const inputs = [dom.searchInput, dom.desktopSearchInput, dom.artistsSearchInput].filter(Boolean);
+  if (inputs.length === 0) return;
+
+  const prefersReducedMotion =
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  if (prefersReducedMotion) {
+    inputs.forEach((inp) => {
+      inp.placeholder = "Search songs, artists, albums";
+    });
+    return;
+  }
+
+  let phraseIndex = 0;
+  let charIndex = 0;
+  let isDeleting = false;
+  let timerId = null;
+
+  const applyPlaceholderText = (text) => {
+    inputs.forEach((inp) => {
+      if (!isSearchInputActiveOrFilled(inp)) {
+        inp.placeholder = text;
+      }
+    });
+  };
+
+  const step = () => {
+    clearTimeout(timerId);
+    const anyPaused = inputs.some((inp) => isSearchInputActiveOrFilled(inp));
+    if (anyPaused) {
+      timerId = setTimeout(step, 500);
+      return;
+    }
+
+    const currentPhrase = SEARCH_TYPEWRITER_PHRASES[phraseIndex] || SEARCH_TYPEWRITER_PHRASES[0];
+    if (!isDeleting) {
+      charIndex = Math.min(currentPhrase.length, charIndex + 1);
+      applyPlaceholderText(currentPhrase.slice(0, charIndex));
+      if (charIndex >= currentPhrase.length) {
+        isDeleting = true;
+        timerId = setTimeout(step, 1400);
+      } else {
+        timerId = setTimeout(step, 60);
+      }
+    } else {
+      charIndex = Math.max(0, charIndex - 1);
+      applyPlaceholderText(currentPhrase.slice(0, charIndex));
+      if (charIndex <= 0) {
+        isDeleting = false;
+        phraseIndex = (phraseIndex + 1) % SEARCH_TYPEWRITER_PHRASES.length;
+        timerId = setTimeout(step, 260);
+      } else {
+        timerId = setTimeout(step, 34);
+      }
+    }
+  };
+
+  inputs.forEach((inp) => {
+    const syncPauseState = () => {
+      if (!isSearchInputActiveOrFilled(inp)) {
+        clearTimeout(timerId);
+        timerId = setTimeout(step, 220);
+      }
+    };
+    inp.addEventListener("focus", () => {
+      const idx = Math.max(0, phraseIndex);
+      if (!inp.placeholder) {
+        inp.placeholder = SEARCH_TYPEWRITER_PHRASES[idx];
+      }
+    });
+    inp.addEventListener("blur", syncPauseState);
+    inp.addEventListener("input", syncPauseState);
+  });
+
+  timerId = setTimeout(step, 400);
+}
+
+function setSearchLoadingState(isLoading) {
+  [dom.searchForm, dom.desktopSearchForm].forEach((form) => {
+    if (!form) return;
+    form.classList.toggle("is-loading", Boolean(isLoading));
+  });
+}
+
+function appendHighlightedMatch(containerEl, text, rawQuery) {
+  const source = String(text || "");
+  const query = String(rawQuery || "").trim();
+  containerEl.textContent = "";
+  if (!source) return;
+  if (!query) {
+    containerEl.textContent = source;
+    return;
+  }
+
+  const tokens = query
+    .split(/\s+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 2)
+    .slice(0, 4);
+  const terms = tokens.length > 0 ? tokens : [query];
+  const escaped = terms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const regex = new RegExp(`(${escaped.join("|")})`, "ig");
+
+  let lastIdx = 0;
+  let match = regex.exec(source);
+  while (match) {
+    if (match.index > lastIdx) {
+      containerEl.appendChild(document.createTextNode(source.slice(lastIdx, match.index)));
+    }
+    const mark = document.createElement("mark");
+    mark.className = "match-hl";
+    mark.textContent = match[0];
+    containerEl.appendChild(mark);
+    lastIdx = match.index + match[0].length;
+    if (match[0].length === 0) break;
+    match = regex.exec(source);
+  }
+  if (lastIdx < source.length) {
+    containerEl.appendChild(document.createTextNode(source.slice(lastIdx)));
+  }
+}
+
+function getEffectiveSongDurationSec(song) {
+  if (
+    state.playbackSource === "youtube" &&
+    state.playerReady &&
+    typeof state.player?.getDuration === "function"
+  ) {
+    const ytDur = Number(state.player.getDuration()) || 0;
+    if (ytDur > 0) return ytDur;
+  }
+  if (state.playbackSource === "preview" && state.previewAudio && Number(state.previewAudio.duration) > 0) {
+    return Number(state.previewAudio.duration);
+  }
+  return (Number(song?.durationMs) || 0) / 1000;
+}
+
+function stopListenTracker() {
+  if (state.listenTracker.intervalId) {
+    clearInterval(state.listenTracker.intervalId);
+    state.listenTracker.intervalId = null;
+  }
+  state.listenTracker.lastTickMs = 0;
+}
+
+function resetListenTracker(song) {
+  stopListenTracker();
+  state.listenTracker.songId = song?.id || "";
+  state.listenTracker.listenedSeconds = 0;
+  state.listenTracker.lastTickMs = 0;
+  state.listenTracker.completedCountedForPlay = false;
+}
+
+function recentEntryToPlayableSong(entry) {
+  const durSec = Number(entry?.duration) || 0;
+  const art = entry?.artwork || "";
+  return {
+    id: String(entry?.id || ""),
+    title: entry?.title || "",
+    artist: entry?.artist || "",
+    album: "",
+    language: entry?.language || "Telugu",
+    artwork: art,
+    itunesArtwork: art,
+    durationMs: Math.round(durSec * 1000),
+    playCount: Number(entry?.playCount) || 1,
+    lastCompleted: Number(entry?.lastCompleted) || 0,
+    source: "recent",
+  };
+}
+
+function getRecentlyPlayedDisplaySongs(limit = 50) {
+  return (state.recentlyPlayed || []).slice(0, limit).map(recentEntryToPlayableSong);
+}
+
+function normalizeRecentSongKey(title, artist) {
+  return `${normalizeSearchText(title || "")}|${normalizeSearchText(artist || "")}`;
+}
+
+function recordCompletedRecentSong(song, durationSec) {
+  if (!song || !song.id) return;
+  const validLang = ALLOWED_LANGUAGES.has(song.language) ? song.language : "Telugu";
+  const songNormKey = normalizeRecentSongKey(song.title, song.artist);
+  const existingIdx = state.recentlyPlayed.findIndex(
+    (item) => item.id === song.id || normalizeRecentSongKey(item.title, item.artist) === songNormKey
+  );
+  const prevCount = existingIdx >= 0 ? Number(state.recentlyPlayed[existingIdx]?.playCount) || 1 : 0;
+
+  const entry = {
+    id: String(song.id),
+    title: song.title || "",
+    artist: song.artist || "",
+    language: validLang,
+    artwork: getPrimaryCoverUrl(song, 600),
+    duration: Math.round((Number(durationSec) || 0) * 10) / 10,
+    playCount: prevCount + 1,
+    lastCompleted: Date.now(),
+  };
+
+  const remaining = state.recentlyPlayed.filter(
+    (item, idx) =>
+      idx !== existingIdx &&
+      item.id !== entry.id &&
+      normalizeRecentSongKey(item.title, item.artist) !== songNormKey
+  );
+  state.recentlyPlayed = [entry, ...remaining].slice(0, 50);
+  saveJson(RECENTLY_PLAYED_KEY, state.recentlyPlayed);
+  updateLibraryUI();
+  clearStorageByPrefix(HOME_SNAPSHOT_PREFIX);
+  if (state.activeNav === "home" && state.screenStack.length === 0) {
+    renderHomeScreen({ forceRefresh: false, preserveScroll: true });
+  }
+}
+
+function tickListenTracker(forceAllowWhileStopped = false) {
+  const song = state.currentSong;
+  if (!song || state.listenTracker.songId !== song.id) return;
+
+  if (!forceAllowWhileStopped) {
+    const ytPlayingCode = window.YT?.PlayerState?.PLAYING ?? 1;
+    const isActivelyPlaying =
+      state.playbackSource === "youtube"
+        ? state.playerReady &&
+          typeof state.player?.getPlayerState === "function" &&
+          state.player.getPlayerState() === ytPlayingCode
+        : state.playbackSource === "preview"
+          ? Boolean(state.previewAudio && !state.previewAudio.paused && !state.previewAudio.ended)
+          : false;
+
+    if (!isActivelyPlaying) {
+      state.listenTracker.lastTickMs = 0;
+      return;
+    }
+  }
+
+  const now = Date.now();
+  if (!state.listenTracker.lastTickMs) {
+    state.listenTracker.lastTickMs = now;
+    return;
+  }
+
+  const deltaSec = (now - state.listenTracker.lastTickMs) / 1000;
+  state.listenTracker.lastTickMs = now;
+
+  // Guard against skips/seeks/tab freezes: only count real playback deltas <= 2 seconds
+  if (deltaSec > 0 && deltaSec <= 2) {
+    state.listenTracker.listenedSeconds += deltaSec;
+  }
+
+  const dur = getEffectiveSongDurationSec(song);
+  if (dur > 0) {
+    state.listenTracker.listenedSeconds = Math.min(dur, state.listenTracker.listenedSeconds);
+    if (
+      !state.listenTracker.completedCountedForPlay &&
+      state.listenTracker.listenedSeconds >= RECENT_MIN_LISTEN * dur
+    ) {
+      state.listenTracker.completedCountedForPlay = true;
+      recordCompletedRecentSong(song, dur);
+    }
+  }
+}
+
+function startListenTracker() {
+  if (!state.currentSong) return;
+  if (state.listenTracker.songId !== state.currentSong.id) {
+    resetListenTracker(state.currentSong);
+  }
+  state.listenTracker.lastTickMs = Date.now();
+  if (!state.listenTracker.intervalId) {
+    state.listenTracker.intervalId = setInterval(() => tickListenTracker(false), 500);
+  }
+}
+
+function finalizeListenTrackerOnNaturalEnd() {
+  const song = state.currentSong;
+  if (!song || state.listenTracker.songId !== song.id) return;
+  if (state.listenTracker.lastTickMs > 0) {
+    tickListenTracker(true);
+  }
+  const dur = getEffectiveSongDurationSec(song);
+  if (
+    dur > 0 &&
+    !state.listenTracker.completedCountedForPlay &&
+    state.listenTracker.listenedSeconds >= RECENT_MIN_LISTEN * dur
+  ) {
+    state.listenTracker.completedCountedForPlay = true;
+    recordCompletedRecentSong(song, dur);
+  }
+}
+
+function openRecentSeeAllSheet() {
+  openCategorySheet("recent", "All", { showLangBar: false });
 }
 
 /* ---------- Storage Helpers ---------- */
@@ -1910,11 +2312,114 @@ function switchLibraryTab(tab) {
   dom.libraryArtistsPanel.hidden = tab !== "artists";
 }
 
+function getActiveHomeAllowedLanguages(chipLang = state.selectedLanguage) {
+  if (chipLang && chipLang !== "All" && state.preferredLanguages.includes(chipLang)) {
+    return [chipLang];
+  }
+  return state.preferredLanguages.length > 0 ? [...state.preferredLanguages] : [...STARTER_LANGUAGES];
+}
+
+function filterSongsForHome(songs, chipLang = state.selectedLanguage) {
+  const allowed = new Set(getActiveHomeAllowedLanguages(chipLang));
+  return (songs || []).filter((s) => s && s.language && allowed.has(s.language));
+}
+
+function syncArtistsDefaultLangFromPreferred() {
+  if (state.preferredLanguages.length === 1) {
+    state.artistsTab.language = state.preferredLanguages[0];
+  } else {
+    state.artistsTab.language = "All";
+  }
+  state.artistsTab.usePreferredDefault = true;
+}
+
+function showLangOnboardingIfNeeded() {
+  if (!state.needsLangOnboarding || !dom.langOnboardingModal) return;
+  renderAllLanguagePickers();
+  dom.langOnboardingModal.hidden = false;
+}
+
+function showLangMinWarning(warningEl) {
+  if (!warningEl) return;
+  warningEl.hidden = false;
+  clearTimeout(warningEl._hideTimer);
+  warningEl._hideTimer = setTimeout(() => {
+    warningEl.hidden = true;
+  }, 2400);
+}
+
+function renderMultiLanguagePickerInto(containerEl, warningEl, { refreshOnChange = true } = {}) {
+  if (!containerEl) return;
+  containerEl.innerHTML = "";
+  STARTER_LANGUAGES.forEach((lang) => {
+    const active = state.preferredLanguages.includes(lang);
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `lang-chip${active ? " is-active" : ""}`;
+    btn.setAttribute("aria-pressed", String(active));
+    btn.textContent = lang;
+    btn.addEventListener("click", () => {
+      const isSelected = state.preferredLanguages.includes(lang);
+      if (isSelected && state.preferredLanguages.length <= 1) {
+        showLangMinWarning(warningEl);
+        return;
+      }
+      if (warningEl) warningEl.hidden = true;
+      if (isSelected) {
+        state.preferredLanguages = state.preferredLanguages.filter((l) => l !== lang);
+      } else {
+        state.preferredLanguages = STARTER_LANGUAGES.filter(
+          (l) => l === lang || state.preferredLanguages.includes(l)
+        );
+      }
+      saveJson(PREFERRED_LANGUAGES_KEY, state.preferredLanguages);
+
+      if (
+        state.selectedLanguage !== "All" &&
+        !state.preferredLanguages.includes(state.selectedLanguage)
+      ) {
+        state.selectedLanguage = "All";
+        try {
+          sessionStorage.setItem(HOME_LANG_CHIP_SESSION_KEY, "All");
+        } catch {
+          // Ignore
+        }
+      }
+
+      renderLanguageChips();
+      renderAllLanguagePickers();
+      if (refreshOnChange) {
+        clearStorageByPrefix(HOME_SNAPSHOT_PREFIX);
+        if (state.activeNav === "home" && !isDesktopViewport()) {
+          triggerRefreshWithPtrAnimation("home");
+        } else {
+          renderHomeScreen({ forceRefresh: true });
+        }
+      }
+    });
+    containerEl.appendChild(btn);
+  });
+}
+
+function renderAllLanguagePickers() {
+  renderMultiLanguagePickerInto(dom.profileLangChips, dom.profileLangWarning, {
+    refreshOnChange: true,
+  });
+  renderMultiLanguagePickerInto(dom.onboardingLangChips, dom.onboardingLangWarning, {
+    refreshOnChange: false,
+  });
+}
+
 function renderLanguageChips() {
+  const visibleChips = ["All", ...STARTER_LANGUAGES.filter((l) => state.preferredLanguages.includes(l))];
+  if (state.selectedLanguage !== "All" && !state.preferredLanguages.includes(state.selectedLanguage)) {
+    state.selectedLanguage = "All";
+  }
+
   const containers = [dom.languageChips, dom.desktopLanguageChips].filter(Boolean);
   containers.forEach((container) => {
     container.innerHTML = "";
-    CHIP_LANGUAGES.forEach((lang) => {
+    visibleChips.forEach((lang) => {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "lang-chip";
@@ -1928,6 +2433,11 @@ function renderLanguageChips() {
         state.screenStack = [];
         syncOverlayVisibility();
         state.selectedLanguage = lang;
+        try {
+          sessionStorage.setItem(HOME_LANG_CHIP_SESSION_KEY, lang);
+        } catch {
+          // Ignore
+        }
         renderLanguageChips();
         if (state.activeNav === "home") {
           renderHomeScreen();
@@ -2789,6 +3299,7 @@ function renderArtistsFilterChips() {
     btn.textContent = lang;
     btn.addEventListener("click", () => {
       state.artistsTab.language = lang;
+      state.artistsTab.usePreferredDefault = false;
       renderArtistsDirectory();
     });
     dom.artistsLangChips.appendChild(btn);
@@ -2901,13 +3412,18 @@ function renderArtistsDirectory() {
   const catalog = Array.isArray(window.SSAI_ARTISTS_CATALOG)
     ? window.SSAI_ARTISTS_CATALOG
     : [];
-  const { group, language, query } = state.artistsTab;
+  const { group, language, query, usePreferredDefault } = state.artistsTab;
   const normQ = normalizeSearchText(query);
+  const preferredLangSet = new Set(
+    state.preferredLanguages.length > 0 ? state.preferredLanguages : STARTER_LANGUAGES
+  );
 
   const filtered = catalog.filter((entry) => {
+    const langs = entry.languages || [entry.language];
     if (language !== "All") {
-      const langs = entry.languages || [entry.language];
       if (!langs.includes(language)) return false;
+    } else if (usePreferredDefault && !normQ) {
+      if (!langs.some((l) => preferredLangSet.has(l))) return false;
     }
     if (group !== "All") {
       const groups = entry.groups || [entry.group];
@@ -3322,12 +3838,20 @@ function filterAndRankBigPlaylist(rawSongs, recipe, effectiveLang, seedArtists) 
   return enforceMaxConsecutiveArtist(working, 3);
 }
 
+function getFallbackPreferredLanguage() {
+  const allowed =
+    state.preferredLanguages.length > 0 ? state.preferredLanguages : STARTER_LANGUAGES;
+  const topLang = computeTasteProfile().topLanguage;
+  return allowed.includes(topLang) ? topLang : allowed[0];
+}
+
 async function fetchBigMoodPlaylist(
   recipe,
   language = "Telugu",
   { offset = 0, targetLimit = 100, onProgress = null } = {}
 ) {
-  const effectiveLang = language !== "All" ? language : computeTasteProfile().topLanguage || "Telugu";
+  const effectiveLang =
+    language !== "All" ? language : getFallbackPreferredLanguage();
   const cacheKey = `${PLAYLIST_CACHE_PREFIX}${recipe.id}:${effectiveLang}:${offset}:${targetLimit}`;
   const cached = getMemoryOrStorageCache(cacheKey, ITUNES_CACHE_TTL_MS, true);
   if (cached && cached.length > 0) {
@@ -3428,9 +3952,32 @@ async function fetchBigMoodPlaylist(
 async function fetchMoodPlaylistTracks(
   recipe,
   language = "Telugu",
-  { limit = 15, offset = 0 } = {}
+  { limit = 15, offset = 0, allowedLanguages = null } = {}
 ) {
-  const effectiveLang = language !== "All" ? language : computeTasteProfile().topLanguage || "Telugu";
+  const activeAllowed =
+    Array.isArray(allowedLanguages) && allowedLanguages.length > 0
+      ? allowedLanguages
+      : getActiveHomeAllowedLanguages(language);
+  const effectiveLang = language !== "All" ? language : getFallbackPreferredLanguage();
+
+  // When "All" mixes multiple selected Profile languages, fetch & interleave across allowed languages
+  if (language === "All" && activeAllowed.length > 1) {
+    const perLangLimit = Math.max(6, Math.ceil(limit / activeAllowed.length) + 3);
+    const langsToFetch = activeAllowed.slice(0, 4);
+    const perLangLists = await Promise.all(
+      langsToFetch.map((l) =>
+        fetchMoodPlaylistTracks(recipe, l, { limit: perLangLimit, offset, allowedLanguages: [l] }).catch(
+          () => []
+        )
+      )
+    );
+    const allowedSet = new Set(activeAllowed);
+    const mixed = interleaveSongs(perLangLists).filter((s) => s && allowedSet.has(s.language));
+    return seededShuffleByKey(mixed, `${recipe.id}:${recipe.title}:${activeAllowed.join(",")}`).slice(
+      0,
+      limit
+    );
+  }
 
   // Reuse big playlist cache if already built for this mood + language
   const bigCached = getMemoryOrStorageCache(
@@ -3505,9 +4052,11 @@ function getUsedMoodCoverUrlsOnScreen(excludeSection = null) {
 function selectPlaylistSingleCover(recipe, songs, language, usedUrlsSet, size = 300) {
   if (PLAYLIST_COVER_MODE === "text") return "";
 
-  const effectiveLang =
-    language !== "All" ? language : computeTasteProfile().topLanguage || "Telugu";
-  const cacheKey = `${PLAYLIST_COVER_CACHE_PREFIX}${recipe.id}:${effectiveLang}`;
+  const allowedLangs = getActiveHomeAllowedLanguages(language);
+  const allowedSet = new Set(allowedLangs);
+  const cacheScope =
+    language !== "All" ? language : `all:${allowedLangs.slice().sort().join("+")}`;
+  const cacheKey = `${PLAYLIST_COVER_CACHE_PREFIX}${recipe.id}:${cacheScope}`;
   const cached = getMemoryOrStorageCache(cacheKey, PLAYLIST_COVER_TTL_MS, true);
   if (cached && typeof cached === "string") {
     const sized = sizeItunesUrl(cached, size);
@@ -3520,7 +4069,7 @@ function selectPlaylistSingleCover(recipe, songs, language, usedUrlsSet, size = 
   const top10 = (songs || []).slice(0, 10);
   for (const s of top10) {
     if (!s) continue;
-    if (effectiveLang !== "All" && s.language && s.language !== effectiveLang) continue;
+    if (s.language && !allowedSet.has(s.language)) continue;
     if (BANNED_COVER_WORDS_RE.test(s.album || "")) continue;
 
     const rawUrl = getPrimaryCoverUrl(s, size);
@@ -3654,7 +4203,8 @@ async function loadMorePlaylistTracks() {
 
 async function loadPlaylistPageBatch(token, { append = false } = {}) {
   const { recipe, language, offset } = state.playlistPageState;
-  const effectiveLang = language !== "All" ? language : computeTasteProfile().topLanguage || "Telugu";
+  const effectiveLang =
+    language !== "All" ? language : getFallbackPreferredLanguage();
 
   const applySongs = (batch) => {
     if (token !== state.playlistPageState.token) return;
@@ -3835,26 +4385,33 @@ function createArtistsDisplayRow(section, title, artistItems) {
 
 function buildHomeDescriptors(chipLang) {
   const taste = computeTasteProfile();
-  const effectiveLang = chipLang !== "All" ? chipLang : taste.topLanguage || "Telugu";
-  const lastPlay = state.history[0] || null;
-  const lastFav = state.favorites[0] || null;
+  const allowedLangs = getActiveHomeAllowedLanguages(chipLang);
+  const allowedSet = new Set(allowedLangs);
+  const effectiveLang =
+    chipLang !== "All" && allowedSet.has(chipLang)
+      ? chipLang
+      : allowedSet.has(taste.topLanguage)
+        ? taste.topLanguage
+        : allowedLangs[0];
+  const lastPlay = filterSongsForHome(state.history, chipLang)[0] || null;
+  const lastFav = filterSongsForHome(state.favorites, chipLang)[0] || null;
   const moodHint = detectDominantMoodFromHistory();
   const eraDecade = detectPreferredEraDecade();
   const titles = MOOD_ROW_TITLES[chipLang] || MOOD_ROW_TITLES.All;
 
   const descriptors = [];
 
-  // 1. Jump back in (or Pick favorite artists for brand new user)
-  const jumpBack = getUniqueRecentSongs(15, chipLang);
-  if (jumpBack.length > 0) {
+  // 1. Recently played (ONLY row showing songs from every language unfiltered; hidden if empty)
+  const recentSongs = getRecentlyPlayedDisplaySongs(15);
+  if (recentSongs.length > 0) {
     descriptors.push({
-      key: "jump-back",
-      title: "Jump back in",
+      key: "recently-played",
+      title: "Recently played",
       kind: "static-songs",
-      songs: jumpBack,
-      onSeeAll: () => switchNav("library"),
+      songs: recentSongs,
+      onSeeAll: () => openRecentSeeAllSheet(),
     });
-  } else {
+  } else if (!taste.hasAnySignals) {
     descriptors.push({
       key: "pick-artists",
       title: "Pick your favorite artists",
@@ -3865,7 +4422,7 @@ function buildHomeDescriptors(chipLang) {
   // 2. "Because you played <last song>"
   if (lastPlay) {
     descriptors.push({
-      key: `played:${lastPlay.id}`,
+      key: `played:${lastPlay.id}:${chipLang}`,
       title: `Because you played ${cleanTrackForLyrics(lastPlay.title, "") || lastPlay.title}`,
       kind: "lazy-songs",
       onSeeAll: () =>
@@ -3883,23 +4440,28 @@ function buildHomeDescriptors(chipLang) {
         }
         const primaryArtist = cleanArtistForLyrics(lastPlay.artist) || lastPlay.artist;
         const artistTracks = await searchItunes(primaryArtist, {
-          country: getCountryForLanguage(guessArtistLanguage(primaryArtist)),
+          country: getCountryForLanguage(lastPlay.language || guessArtistLanguage(primaryArtist)),
           filterLanguage: "All",
           limit: 15,
           timeoutMs: SEARCH_TIMEOUT_MS,
         }).catch(() => []);
-        return filterOutRecent20(
-          interleaveSongs([collected, artistTracks]).filter((s) => s.id !== lastPlay.id)
-        ).slice(0, 15);
+        const filtered = filterSongsForHome(
+          interleaveSongs([collected, artistTracks]).filter((s) => s.id !== lastPlay.id),
+          chipLang
+        );
+        return filterOutRecent20(filtered).slice(0, 15);
       },
     });
   }
 
   // 3. "More like <top artist>" (Deezer related -> top 3 songs each, mixed ~20 tracks)
-  const seedTopArtist = taste.topArtists[0] || "";
+  const seedTopArtist =
+    taste.topArtists.find((artistName) => allowedSet.has(guessArtistLanguage(artistName))) ||
+    (lastPlay && cleanArtistForLyrics(lastPlay.artist)) ||
+    "";
   if (seedTopArtist) {
     descriptors.push({
-      key: `more-like:${seedTopArtist}`,
+      key: `more-like:${seedTopArtist}:${chipLang}`,
       title: `More like ${seedTopArtist}`,
       kind: "lazy-songs",
       onSeeAll: () => openArtistPage({ name: seedTopArtist }),
@@ -3921,7 +4483,6 @@ function buildHomeDescriptors(chipLang) {
                 .then((res) => (res?.data || []).slice(0, 3).map((t) => mapDeezerRawTrack(t, null, relLang)))
                 .catch(() => []);
               if (dzTop.length > 0) return dzTop;
-              // Fallback to iTunes top 3 songs for this related artist if Deezer tracks are unavailable
               return searchItunes(rel.name, {
                 country: getCountryForLanguage(relLang),
                 filterLanguage: "All",
@@ -3931,29 +4492,27 @@ function buildHomeDescriptors(chipLang) {
               }).catch(() => []);
             })
           );
-          const mixed = filterOutRecent20(interleaveSongs(topLists)).slice(0, 20);
+          const mixed = filterOutRecent20(
+            filterSongsForHome(interleaveSongs(topLists), chipLang)
+          ).slice(0, 20);
           if (mixed.length > 0) return mixed;
         }
-        const fallback = await searchItunes(`${seedTopArtist} hits`, {
-          country: getCountryForLanguage(guessArtistLanguage(seedTopArtist)),
-          filterLanguage: "All",
+        const fallback = await searchItunes(`${effectiveLang} hits`, {
+          country: getCountryForLanguage(effectiveLang),
+          filterLanguage: effectiveLang,
           limit: 15,
           timeoutMs: SEARCH_TIMEOUT_MS,
         }).catch(() => []);
-        return filterOutRecent20(fallback).slice(0, 15);
+        return filterOutRecent20(filterSongsForHome(fallback, chipLang)).slice(0, 15);
       },
     });
   }
 
-  // Conditional personalized mood/fav/era rows (sad/melody mood row first among personalized extras)
+  // Conditional personalized mood/fav/era rows
   const ytLikedPool = Array.isArray(state.ytImported?.likedSongs)
     ? state.ytImported.likedSongs
     : [];
-  const ytLangMatched =
-    chipLang === "All"
-      ? ytLikedPool
-      : ytLikedPool.filter((s) => s.language === chipLang);
-  const ytRowSongs = ytLangMatched.length >= 2 ? ytLangMatched : ytLikedPool;
+  const ytRowSongs = filterSongsForHome(ytLikedPool, chipLang);
   if (ytRowSongs.length > 0) {
     descriptors.push({
       key: `yt-likes:${chipLang}:${state.ytImported?.importedAt || 0}`,
@@ -3986,9 +4545,11 @@ function buildHomeDescriptors(chipLang) {
           limit: 15,
           timeoutMs: SEARCH_TIMEOUT_MS,
         }).catch(() => []);
-        return filterOutRecent20(
-          interleaveSongs([collected, artistHits]).filter((s) => s.id !== ytSeed.id)
-        ).slice(0, 15);
+        const filtered = filterSongsForHome(
+          interleaveSongs([collected, artistHits]).filter((s) => s.id !== ytSeed.id),
+          chipLang
+        );
+        return filterOutRecent20(filtered).slice(0, 15);
       },
     });
   }
@@ -3997,13 +4558,16 @@ function buildHomeDescriptors(chipLang) {
     const moodRecipe = MOOD_RECIPES.find((r) => r.id === moodHint.id);
     if (moodRecipe) {
       descriptors.push({
-        key: `your-mood:${moodHint.id}:${effectiveLang}`,
+        key: `your-mood:${moodHint.id}:${chipLang}:${allowedLangs.join("+")}`,
         title: moodHint.label,
         kind: "lazy-songs",
         onSeeAll: () => openMoodPlaylistPage(moodRecipe.id, chipLang),
         loader: async () => {
-          const songs = await fetchMoodPlaylistTracks(moodRecipe, chipLang, { limit: 15 });
-          return filterOutRecent20(songs).slice(0, 15);
+          const songs = await fetchMoodPlaylistTracks(moodRecipe, chipLang, {
+            limit: 15,
+            allowedLanguages: allowedLangs,
+          });
+          return filterOutRecent20(filterSongsForHome(songs, chipLang)).slice(0, 15);
         },
       });
     }
@@ -4012,7 +4576,7 @@ function buildHomeDescriptors(chipLang) {
   if (lastFav) {
     const favArtist = cleanArtistForLyrics(lastFav.artist) || lastFav.artist;
     descriptors.push({
-      key: `liked:${lastFav.id}`,
+      key: `liked:${lastFav.id}:${chipLang}`,
       title: `Because you liked ${cleanTrackForLyrics(lastFav.title, "") || lastFav.title}`,
       kind: "lazy-songs",
       onSeeAll: () => openArtistPage({ name: favArtist, artistId: lastFav.artistId || "" }),
@@ -4023,14 +4587,16 @@ function buildHomeDescriptors(chipLang) {
           limit: 15,
           timeoutMs: SEARCH_TIMEOUT_MS,
         }).catch(() => []);
-        return filterOutRecent20(hits.filter((h) => h.id !== lastFav.id)).slice(0, 15);
+        return filterOutRecent20(
+          filterSongsForHome(hits.filter((h) => h.id !== lastFav.id), chipLang)
+        ).slice(0, 15);
       },
     });
   }
 
   if (eraDecade) {
     descriptors.push({
-      key: `era:${eraDecade}:${effectiveLang}`,
+      key: `era:${eraDecade}:${effectiveLang}:${chipLang}`,
       title: `From the ${eraDecade}s`,
       kind: "lazy-songs",
       onSeeAll: () =>
@@ -4048,13 +4614,12 @@ function buildHomeDescriptors(chipLang) {
           return yr >= eraDecade && yr <= eraEnd;
         });
         const chosen = yearMatched.length >= 3 ? yearMatched : res;
-        return filterOutRecent20(chosen).slice(0, 15);
+        return filterOutRecent20(filterSongsForHome(chosen, chipLang)).slice(0, 15);
       },
     });
   }
 
-  // 4. Mood cards for the selected language (3 themed horizontal rows covering all 16 mood recipes)
-  // If user matches sad or melody mood, promote that mood group/card first
+  // 4. Mood cards for the selected language
   const groupOrder = moodHint?.id === "sad" ? ["nostalgia", "chill", "energy"] : ["chill", "nostalgia", "energy"];
   groupOrder.forEach((groupKey) => {
     let groupRecipes = MOOD_RECIPES.filter((r) => r.group === groupKey);
@@ -4065,7 +4630,7 @@ function buildHomeDescriptors(chipLang) {
       }
     }
     descriptors.push({
-      key: `mood-cards:${groupKey}:${chipLang}`,
+      key: `mood-cards:${groupKey}:${chipLang}:${allowedLangs.join("+")}`,
       title: titles[groupKey],
       kind: "lazy-mood-cards",
       recipes: groupRecipes,
@@ -4073,9 +4638,10 @@ function buildHomeDescriptors(chipLang) {
       loader: async () => {
         const entries = await Promise.all(
           groupRecipes.map(async (recipe) => {
-            const songs = await fetchMoodPlaylistTracks(recipe, chipLang, { limit: 15 }).catch(
-              () => []
-            );
+            const songs = await fetchMoodPlaylistTracks(recipe, chipLang, {
+              limit: 15,
+              allowedLanguages: allowedLangs,
+            }).catch(() => []);
             return [recipe.id, songs];
           })
         );
@@ -4086,12 +4652,12 @@ function buildHomeDescriptors(chipLang) {
 
   // 5. Trending
   descriptors.push({
-    key: `trending:${chipLang}`,
+    key: `trending:${chipLang}:${allowedLangs.join("+")}`,
     title: "Trending",
     kind: "lazy-songs",
     onSeeAll: () => openCategorySheet("trending", chipLang),
     loader: async () => {
-      const langs = chipLang === "All" ? STARTER_LANGUAGES.slice(0, 3) : [chipLang];
+      const langs = chipLang === "All" ? allowedLangs.slice(0, 4) : [effectiveLang];
       const lists = await Promise.all(
         langs.map((l) =>
           searchItunes(`${l} latest hits`, {
@@ -4102,18 +4668,18 @@ function buildHomeDescriptors(chipLang) {
           }).catch(() => [])
         )
       );
-      return interleaveSongs(lists).slice(0, 15);
+      return filterSongsForHome(interleaveSongs(lists), chipLang).slice(0, 15);
     },
   });
 
   // 6. New releases
   descriptors.push({
-    key: `new:${chipLang}`,
+    key: `new:${chipLang}:${allowedLangs.join("+")}`,
     title: "New releases",
     kind: "lazy-songs",
     onSeeAll: () => openCategorySheet("new", chipLang),
     loader: async () => {
-      const langs = chipLang === "All" ? STARTER_LANGUAGES.slice(0, 3) : [chipLang];
+      const langs = chipLang === "All" ? allowedLangs.slice(0, 4) : [effectiveLang];
       const lists = await Promise.all(
         langs.map((l) =>
           searchItunes(`${l} new songs 2026`, {
@@ -4124,13 +4690,13 @@ function buildHomeDescriptors(chipLang) {
           }).catch(() => [])
         )
       );
-      return interleaveSongs(lists).slice(0, 15);
+      return filterSongsForHome(interleaveSongs(lists), chipLang).slice(0, 15);
     },
   });
 
   // 7. Artists row (Similar artists you may like / Featured Artists)
   descriptors.push({
-    key: `artists-row:${seedTopArtist || "curated"}:${chipLang}`,
+    key: `artists-row:${seedTopArtist || "curated"}:${chipLang}:${allowedLangs.join("+")}`,
     title: seedTopArtist ? "Similar artists you may like" : "Featured Artists",
     kind: "lazy-artists",
     onSeeAll: () => switchNav("artists"),
@@ -4144,13 +4710,15 @@ function buildHomeDescriptors(chipLang) {
           const rel = await deezerJsonpCached(`/artist/${dzId}/related`).catch(() => null);
           const items = Array.isArray(rel?.data) ? rel.data.slice(0, 12) : [];
           if (items.length > 0) {
-            return items.map((a) => ({
-              name: a.name,
-              deezerArtistId: String(a.id),
-              image: isValidArtistPhotoUrl(a.picture_big || a.picture_xl || a.picture_medium)
-                ? a.picture_big || a.picture_xl || a.picture_medium
-                : "",
-            }));
+            return items
+              .filter((a) => allowedSet.has(guessArtistLanguage(a.name)))
+              .map((a) => ({
+                name: a.name,
+                deezerArtistId: String(a.id),
+                image: isValidArtistPhotoUrl(a.picture_big || a.picture_xl || a.picture_medium)
+                  ? a.picture_big || a.picture_xl || a.picture_medium
+                  : "",
+              }));
           }
         }
       }
@@ -4158,8 +4726,8 @@ function buildHomeDescriptors(chipLang) {
         ? window.SSAI_ARTISTS_CATALOG
         : [];
       return catalog
-        .filter((a) => chipLang === "All" || (a.languages || [a.language]).includes(chipLang))
-        .slice(0, 10)
+        .filter((a) => (a.languages || [a.language]).some((l) => allowedSet.has(l)))
+        .slice(0, 12)
         .map((a) => {
           const cached = getCachedArtistMeta(a.name);
           return {
@@ -4779,8 +5347,14 @@ function renderPickFavoriteArtistsRow() {
   const row = document.createElement("div");
   row.className = "horiz-row";
 
+  const allowedSet = new Set(getActiveHomeAllowedLanguages(state.selectedLanguage));
+  const filteredCurated = CURATED_ARTISTS.filter((artist) =>
+    allowedSet.has(guessArtistLanguage(artist))
+  );
+  const artistsToShow = filteredCurated.length > 0 ? filteredCurated : CURATED_ARTISTS;
+
   const pickCards = [];
-  CURATED_ARTISTS.forEach((artist) => {
+  artistsToShow.forEach((artist) => {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "round-artist-card";
@@ -5932,6 +6506,41 @@ async function openCategorySheet(
   language = "All",
   { showLangBar = true, fromRestore = false } = {}
 ) {
+  if (categoryId === "recent") {
+    const token = ++state.categoryState.token;
+    const recentAll = getRecentlyPlayedDisplaySongs(50);
+    state.categoryState.category = { id: "recent", title: "Recently played", sub: "Fully listened songs" };
+    state.categoryState.language = "All";
+    state.categoryState.songs = recentAll;
+    state.categoryState.offset = 0;
+    state.categoryState.showLangBar = false;
+
+    if (!fromRestore) {
+      const top = state.screenStack[state.screenStack.length - 1];
+      if (top && top.type === "category") {
+        top.params = { categoryId: "recent", language: "All", showLangBar: false };
+        syncOverlayVisibility();
+      } else {
+        pushScreenToStack({
+          type: "category",
+          params: { categoryId: "recent", language: "All", showLangBar: false },
+        });
+      }
+    } else {
+      syncOverlayVisibility();
+    }
+
+    dom.categorySheetTitle.textContent = "Recently played";
+    dom.categorySheetSub.textContent = `${recentAll.length} song${recentAll.length === 1 ? "" : "s"} • All languages`;
+    dom.categoryLangBar.hidden = true;
+    dom.categoryLoadMoreWrap.hidden = true;
+    dom.categoryEmpty.hidden = recentAll.length > 0;
+    if (token === state.categoryState.token) {
+      renderTrackList(dom.categorySongsList, recentAll);
+    }
+    return;
+  }
+
   const cat = BROWSE_CATEGORIES.find((c) => c.id === categoryId) || BROWSE_CATEGORIES[0];
   const token = ++state.categoryState.token;
 
@@ -6647,11 +7256,12 @@ function renderSearchSuggestionsInto(rawQuery, container = dom.searchSuggestions
   container.innerHTML = "";
   const fragment = document.createDocumentFragment();
 
-  matches.forEach((song) => {
+  matches.forEach((song, sugIndex) => {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "suggestion-item";
     btn.role = "option";
+    btn.style.setProperty("--sug-i", String(sugIndex));
 
     const thumbUrl = getPrimaryCoverUrl(song, 300);
     if (thumbUrl) {
@@ -6666,11 +7276,11 @@ function renderSearchSuggestionsInto(rawQuery, container = dom.searchSuggestions
 
     const title = document.createElement("span");
     title.className = "suggestion-title";
-    title.textContent = song.title;
+    appendHighlightedMatch(title, song.title, rawQuery);
 
     const sub = document.createElement("span");
     sub.className = "suggestion-sub";
-    sub.textContent = song.artist;
+    appendHighlightedMatch(sub, song.artist, rawQuery);
 
     meta.append(title, sub);
     btn.appendChild(meta);
@@ -6729,6 +7339,7 @@ async function runSearch(
   const searchCacheKey = `${SEARCH_CACHE_PREFIX}${exactMode ? "exact" : "fuzzy"}:${offset}:${normQuery}`;
 
   if (!append) {
+    setSearchLoadingState(true);
     state.searchOffset = 0;
     state.pendingSearchSongs = null;
     state.searchYtSongs = [];
@@ -6970,8 +7581,12 @@ async function runSearch(
         artists: state.searchArtists,
       });
     }
+    if (token === state.searchToken) {
+      setSearchLoadingState(false);
+    }
   } catch (err) {
     if (token !== state.searchToken || signal.aborted) return;
+    setSearchLoadingState(false);
     clearTimeout(state.searchSkeletonTimer);
     dom.searchFindingMore.hidden = true;
     if (!append && !showedCachedFirst) {
@@ -7366,6 +7981,10 @@ function renderTrackList(container, songs) {
   songs.forEach((song, index) => {
     const row = document.createElement("article");
     row.className = "track-row has-art";
+    if (container === dom.searchList) {
+      row.classList.add("is-search-stagger");
+      row.style.setProperty("--row-i", String(Math.min(index, 7)));
+    }
     row.dataset.songId = song.id;
     if (state.currentSong?.id === song.id) {
       row.classList.add("is-playing");
@@ -7611,7 +8230,7 @@ function renderLibraryFollowedArtists() {
 }
 
 function updateLibraryUI() {
-  const recentSongs = getUniqueRecentSongs(40, "All");
+  const recentSongs = getRecentlyPlayedDisplaySongs(50);
   dom.libSongsCount.textContent = String(state.favorites.length);
   dom.libAlbumsCount.textContent = String(state.savedAlbums.length);
   dom.libArtistsCount.textContent = String(state.followedArtists.length);
@@ -8234,7 +8853,9 @@ function handleYouTubeStateChange(event) {
   if (event.data === YTState.CUED) {
     dom.ytCard.classList.remove("is-loading");
     setPlayButtonState("play");
+    stopListenTracker();
   } else if (event.data === YTState.BUFFERING) {
+    stopListenTracker();
     if (state.playbackSource !== "preview") {
       setPlayButtonState("buffering");
     }
@@ -8248,6 +8869,7 @@ function handleYouTubeStateChange(event) {
     dom.npSourceBadge.textContent = "Full Track";
     setPlayButtonState("pause");
     startProgressPolling();
+    startListenTracker();
 
     // Re-evaluate lyrics duration check against actual YouTube video duration once known
     const lyricsActiveOnScreen =
@@ -8265,13 +8887,16 @@ function handleYouTubeStateChange(event) {
       state.isPlaying = false;
       setPlayButtonState("play");
       stopProgressPolling();
+      stopListenTracker();
       stopLyricsPolling();
     }
   } else if (event.data === YTState.ENDED) {
     if (state.playbackSource === "youtube") {
+      finalizeListenTrackerOnNaturalEnd();
       state.isPlaying = false;
       setPlayButtonState("play");
       stopProgressPolling();
+      stopListenTracker();
       stopLyricsPolling();
       refreshHomeRecommendationsQuietly();
       playNext(true);
@@ -8336,6 +8961,7 @@ async function playSongAtIndex(index) {
 
   state.queueIndex = index;
   state.currentSong = song;
+  resetListenTracker(song);
   state.previewFallbackUsed = false;
   state.playbackSource = "idle";
 

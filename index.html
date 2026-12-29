@@ -137,6 +137,7 @@
               </svg>
             </button>
             <button type="submit" class="accent-pill-btn">Search</button>
+            <span class="search-progress-line" aria-hidden="true"></span>
           </form>
           <div id="desktop-search-suggestions" class="search-suggestions desktop-search-suggestions" role="listbox" hidden></div>
         </div>
@@ -325,6 +326,7 @@
               </svg>
             </button>
             <button type="submit" class="accent-pill-btn">Search</button>
+            <span class="search-progress-line" aria-hidden="true"></span>
           </form>
 
           <!-- Instant Local Suggestions (2+ chars, zero network) -->
@@ -423,6 +425,7 @@
                 <path d="M18 6 6 18M6 6l12 12" />
               </svg>
             </button>
+            <span class="search-progress-line" aria-hidden="true"></span>
           </form>
 
           <div id="artists-group-chips" class="chips-scroll artists-filter-bar" role="tablist" aria-label="Artist categories"></div>
@@ -505,6 +508,15 @@
               </div>
             </div>
 
+            <div id="profile-languages-card" class="glass-card settings-card">
+              <h3>My languages</h3>
+              <p class="muted-copy">Pick the languages shown across your Home feed.</p>
+              <div id="profile-lang-chips" class="chips-scroll profile-lang-chips" role="group" aria-label="Preferred languages"></div>
+              <p id="profile-lang-warning" class="yt-auth-status is-error" role="status" hidden>
+                Keep at least one language
+              </p>
+            </div>
+
             <div class="glass-card settings-card">
               <h3>Top Artists</h3>
               <div id="profile-top-artists" class="top-artists-chips">
@@ -547,6 +559,9 @@
               <h3>Data &amp; Storage</h3>
               <p class="muted-copy">Reset listening history and cached music data on this device.</p>
               <div class="settings-actions">
+                <button id="clear-recent-btn" type="button" class="outline-pill-btn">
+                  Clear recently played
+                </button>
                 <button id="clear-all-data-btn" type="button" class="outline-pill-btn danger-outline">
                   Clear history and cache
                 </button>
@@ -1175,6 +1190,21 @@
           </button>
         </div>
       </footer>
+    </div>
+  </div>
+
+  <!-- First-Visit Language Picker Modal -->
+  <div id="lang-onboarding-modal" class="lang-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="lang-modal-title" hidden>
+    <div class="glass lang-modal-card">
+      <h2 id="lang-modal-title" class="lang-modal-title">Choose your languages</h2>
+      <p class="muted-copy">Select the music languages you want to explore on Home. You can update this anytime in Profile.</p>
+      <div id="onboarding-lang-chips" class="chips-scroll profile-lang-chips onboarding-lang-chips" role="group" aria-label="Choose your languages"></div>
+      <p id="onboarding-lang-warning" class="yt-auth-status is-error" role="status" hidden>
+        Keep at least one language
+      </p>
+      <button id="onboarding-continue-btn" type="button" class="accent-pill-btn lang-continue-btn">
+        Continue
+      </button>
     </div>
   </div>
 
