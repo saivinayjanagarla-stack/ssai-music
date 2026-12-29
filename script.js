@@ -1,6 +1,7 @@
 const API_KEY = "AIzaSyCLSvVjeJkynT6AtI_6ozcceDCOSJQdbXk";
 const ENABLE_LYRICS = true;
 const GOOGLE_CLIENT_ID = "912116604015-o8215298qm8ghc9t6md1k5hvfhrmcmon.apps.googleusercontent.com";
+const PLAYLIST_COVER_MODE = "single";
 
 const CHIP_LANGUAGES = ["All", "Telugu", "Hindi", "Tamil", "English"];
 const ALLOWED_LANGUAGES = new Set(["Telugu", "Hindi", "Tamil", "English"]);
@@ -64,6 +65,7 @@ const ITUNES_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
 const DEEZER_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
 const LOOKUP_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
 const ALBUM_CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+const PLAYLIST_COVER_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 const YT_FALLBACK_CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour
 const YT_META_MATCH_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 const MAX_CONCURRENT_REQUESTS = 6;
@@ -75,6 +77,7 @@ const SEARCH_CACHE_PREFIX = "swara_search_v1:";
 const LOOKUP_CACHE_PREFIX = "swara_lookup_v1:";
 const ALBUM_CACHE_PREFIX = "swara_album_24h_v1:";
 const PLAYLIST_CACHE_PREFIX = "swara_playlist_v1:";
+const PLAYLIST_COVER_CACHE_PREFIX = "ssai_pl_cover_24h_v1:";
 const HOME_SNAPSHOT_PREFIX = "swara_home_swr_v1:";
 const ARTIST_META_CACHE_PREFIX = "swara_artist_meta_v1:";
 const YT_FALLBACK_CACHE_PREFIX = "swara_yt_search_v1:";
@@ -95,18 +98,18 @@ const PICKED_ARTISTS_KEY = "swara_picked_artists_v3";
 const MAX_HISTORY = 200;
 
 const BROWSE_CATEGORIES = [
-  { id: "trending", title: "Trending", sub: "Top hits now", gradient: "linear-gradient(135deg, #F56310, #D95500)" },
-  { id: "new", title: "New Releases", sub: "Fresh drops", gradient: "linear-gradient(135deg, #7c3aed, #db2777)" },
-  { id: "dj", title: "DJ and Remix", sub: "Club & bass", gradient: "linear-gradient(135deg, #e11d48, #9333ea)" },
-  { id: "folk", title: "Folk", sub: "Janapada & roots", gradient: "linear-gradient(135deg, #c026d3, #f97316)" },
-  { id: "mass", title: "Mass Beats", sub: "High energy", gradient: "linear-gradient(135deg, #be123c, #a855f7)" },
-  { id: "love", title: "Love Songs", sub: "Romantic hits", gradient: "linear-gradient(135deg, #ec4899, #8b5cf6)" },
-  { id: "melody", title: "Melody", sub: "Soothing tunes", gradient: "linear-gradient(135deg, #6366f1, #d946ef)" },
-  { id: "devotional", title: "Devotional", sub: "Bhakti & peace", gradient: "linear-gradient(135deg, #9333ea, #f59e0b)" },
-  { id: "party", title: "Party", sub: "Dance floor", gradient: "linear-gradient(135deg, #f43f5e, #c026d3)" },
-  { id: "sad", title: "Sad Songs", sub: "Heartbreak", gradient: "linear-gradient(135deg, #4338ca, #9d174d)" },
-  { id: "90s", title: "90s Hits", sub: "Golden classics", gradient: "linear-gradient(135deg, #7e22ce, #e11d48)" },
-  { id: "2000s", title: "2000s Hits", sub: "Nostalgia", gradient: "linear-gradient(135deg, #a21caf, #ec4899)" },
+  { id: "trending", title: "Trending", sub: "Top hits now", gradient: "linear-gradient(135deg, rgba(245, 99, 16, 0.22), #121212)" },
+  { id: "new", title: "New Releases", sub: "Fresh drops", gradient: "linear-gradient(135deg, rgba(255, 255, 255, 0.08), #121212)" },
+  { id: "dj", title: "DJ and Remix", sub: "Club & bass", gradient: "linear-gradient(135deg, rgba(245, 99, 16, 0.16), #121212)" },
+  { id: "folk", title: "Folk", sub: "Janapada & roots", gradient: "linear-gradient(135deg, rgba(245, 99, 16, 0.18), #121212)" },
+  { id: "mass", title: "Mass Beats", sub: "High energy", gradient: "linear-gradient(135deg, rgba(245, 99, 16, 0.2), #121212)" },
+  { id: "love", title: "Love Songs", sub: "Romantic hits", gradient: "linear-gradient(135deg, rgba(255, 255, 255, 0.08), #121212)" },
+  { id: "melody", title: "Melody", sub: "Soothing tunes", gradient: "linear-gradient(135deg, rgba(255, 255, 255, 0.07), #121212)" },
+  { id: "devotional", title: "Devotional", sub: "Bhakti & peace", gradient: "linear-gradient(135deg, rgba(245, 99, 16, 0.15), #121212)" },
+  { id: "party", title: "Party", sub: "Dance floor", gradient: "linear-gradient(135deg, rgba(245, 99, 16, 0.19), #121212)" },
+  { id: "sad", title: "Sad Songs", sub: "Heartbreak", gradient: "linear-gradient(135deg, rgba(255, 255, 255, 0.06), #121212)" },
+  { id: "90s", title: "90s Hits", sub: "Golden classics", gradient: "linear-gradient(135deg, rgba(245, 99, 16, 0.14), #121212)" },
+  { id: "2000s", title: "2000s Hits", sub: "Nostalgia", gradient: "linear-gradient(135deg, rgba(255, 255, 255, 0.08), #121212)" },
 ];
 
 const TELUGU_FOLK_SEEDS = [
@@ -256,6 +259,11 @@ const state = {
   ptrActiveRefresh: false,
   navPillTimer: null,
   navIconPopTimer: null,
+  forwardStack: [],
+  navBackStack: [],
+  navForwardStack: [],
+  desktopVolume: 100,
+  rightPanelTab: "lyrics",
 };
 
 const dom = {
@@ -415,6 +423,22 @@ const dom = {
 
   // Nav, Pull-to-Refresh & Mini Player
   mainScroll: document.getElementById("main-scroll"),
+  desktopTopbar: document.getElementById("desktop-topbar"),
+  desktopLogoBtn: document.getElementById("desktop-logo-btn"),
+  desktopHomeBtn: document.getElementById("desktop-home-btn"),
+  desktopBackBtn: document.getElementById("desktop-back-btn"),
+  desktopForwardBtn: document.getElementById("desktop-forward-btn"),
+  desktopSearchForm: document.getElementById("desktop-search-form"),
+  desktopSearchInput: document.getElementById("desktop-search-input"),
+  desktopClearSearchBtn: document.getElementById("desktop-clear-search-btn"),
+  desktopSearchSuggestions: document.getElementById("desktop-search-suggestions"),
+  desktopProfileBtn: document.getElementById("desktop-profile-btn"),
+  desktopSidebar: document.getElementById("desktop-sidebar"),
+  sidebarNavItems: document.querySelectorAll(".sidebar-nav-item"),
+  sidebarMoodsList: document.getElementById("sidebar-moods-list"),
+  sidebarArtistsList: document.getElementById("sidebar-artists-list"),
+  desktopChipsNav: document.getElementById("desktop-chips-nav"),
+  desktopLanguageChips: document.getElementById("desktop-language-chips"),
   ptrIndicator: document.getElementById("ptr-indicator"),
   ptrRingFill: document.getElementById("ptr-ring-fill"),
   ptrLabel: document.getElementById("ptr-label"),
@@ -480,6 +504,30 @@ const dom = {
   npPrevBtn: document.getElementById("np-prev-btn"),
   npPlayBtn: document.getElementById("np-play-btn"),
   npNextBtn: document.getElementById("np-next-btn"),
+
+  // Desktop Right Panel & Bottom Player Bar
+  rpTitle: document.getElementById("rp-title"),
+  rpArtist: document.getElementById("rp-artist"),
+  rpTabLyrics: document.getElementById("rp-tab-lyrics"),
+  rpTabQueue: document.getElementById("rp-tab-queue"),
+  desktopQueuePanel: document.getElementById("desktop-queue-panel"),
+  desktopQueueList: document.getElementById("desktop-queue-list"),
+  desktopPlayerbar: document.getElementById("desktop-playerbar"),
+  dpCoverWrap: document.getElementById("dp-cover-wrap"),
+  dpCoverImg: document.getElementById("dp-cover-img"),
+  dpTitle: document.getElementById("dp-title"),
+  dpArtist: document.getElementById("dp-artist"),
+  dpFavBtn: document.getElementById("dp-fav-btn"),
+  dpPrevBtn: document.getElementById("dp-prev-btn"),
+  dpPlayBtn: document.getElementById("dp-play-btn"),
+  dpNextBtn: document.getElementById("dp-next-btn"),
+  dpSeekBar: document.getElementById("dp-seek-bar"),
+  dpSeekFill: document.getElementById("dp-seek-fill"),
+  dpCurrentTime: document.getElementById("dp-current-time"),
+  dpTotalTime: document.getElementById("dp-total-time"),
+  dpVolumeSlider: document.getElementById("dp-volume-slider"),
+  dpQueueBtn: document.getElementById("dp-queue-btn"),
+  dpExpandBtn: document.getElementById("dp-expand-btn"),
 };
 
 /* ---------- Initialization & Splash Intro ---------- */
@@ -578,8 +626,11 @@ function init() {
   bindPreviewAudioEvents();
   bindEvents();
   initPullToRefresh();
+  renderSidebarMoods();
+  renderSidebarArtists();
   updateLibraryUI();
   updateProfileUI();
+  updateDesktopHistoryButtons();
   updateBottomNavPill(state.activeNav, { animate: false });
   if (typeof document !== "undefined" && document.fonts?.ready) {
     document.fonts.ready.then(() => updateBottomNavPill(state.activeNav, { animate: false }));
@@ -607,10 +658,27 @@ function bindEvents() {
   window.addEventListener("popstate", handlePopStateNavigation);
   window.addEventListener("resize", () => {
     updateBottomNavPill(state.activeNav, { animate: false });
+    syncRightPanelView();
   });
 
   dom.logoHomeBtn?.addEventListener("click", handleLogoHomeClick);
   dom.greetingHomeBtn?.addEventListener("click", handleLogoHomeClick);
+  dom.desktopLogoBtn?.addEventListener("click", handleLogoHomeClick);
+  dom.desktopHomeBtn?.addEventListener("click", () => {
+    if (state.isNowPlayingOpen) closeNowPlaying({ silentHistory: true });
+    state.screenStack = [];
+    switchNav("home");
+    if (dom.mainScroll) dom.mainScroll.scrollTop = 0;
+  });
+  dom.desktopBackBtn?.addEventListener("click", navigateDesktopBack);
+  dom.desktopForwardBtn?.addEventListener("click", navigateDesktopForward);
+  dom.desktopProfileBtn?.addEventListener("click", () => switchNav("profile"));
+
+  dom.sidebarNavItems?.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      switchNav(btn.dataset.nav);
+    });
+  });
 
   dom.navItems.forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -628,58 +696,65 @@ function bindEvents() {
 
   dom.errorCloseBtn.addEventListener("click", hideError);
 
-  // Search (300ms debounce, instant local suggestions, Stage 1/2 progressive)
   dom.searchForm.addEventListener("submit", (event) => {
     event.preventDefault();
-    clearTimeout(state.searchDebounceTimer);
-    hideSearchSuggestions();
-    const q = dom.searchInput.value.trim();
-    if (!q) {
-      resetSearchToCategories();
-      return;
-    }
-    state.searchQuery = q;
-    state.searchExactMode = false;
-    runSearch(q);
+    submitSearchQuery(dom.searchInput.value);
   });
 
   dom.searchInput.addEventListener("input", () => {
-    const val = dom.searchInput.value;
-    const trimmed = val.trim();
-    dom.clearSearchBtn.hidden = val.length === 0;
-    clearTimeout(state.searchDebounceTimer);
-
-    if (trimmed.length === 0) {
-      hideSearchSuggestions();
-      resetSearchToCategories();
-      return;
-    }
-
-    if (trimmed.length >= 2) {
-      renderSearchSuggestions(trimmed);
-    } else {
-      hideSearchSuggestions();
-    }
-
-    state.searchDebounceTimer = setTimeout(() => {
-      state.searchQuery = trimmed;
-      state.searchExactMode = false;
-      runSearch(trimmed);
-    }, 300);
+    handleSearchInputChange(dom.searchInput.value, dom.searchInput, dom.clearSearchBtn, dom.searchSuggestions);
   });
 
   dom.searchInput.addEventListener("focus", () => {
     const trimmed = dom.searchInput.value.trim();
     if (trimmed.length >= 2) {
-      renderSearchSuggestions(trimmed);
+      renderSearchSuggestionsInto(trimmed, dom.searchSuggestions, dom.searchInput, dom.clearSearchBtn);
     }
   });
 
+  dom.desktopSearchForm?.addEventListener("submit", (event) => {
+    event.preventDefault();
+    submitSearchQuery(dom.desktopSearchInput?.value || "");
+  });
+
+  dom.desktopSearchInput?.addEventListener("input", () => {
+    handleSearchInputChange(
+      dom.desktopSearchInput.value,
+      dom.desktopSearchInput,
+      dom.desktopClearSearchBtn,
+      dom.desktopSearchSuggestions
+    );
+  });
+
+  dom.desktopSearchInput?.addEventListener("focus", () => {
+    const trimmed = dom.desktopSearchInput.value.trim();
+    if (trimmed.length >= 2) {
+      renderSearchSuggestionsInto(
+        trimmed,
+        dom.desktopSearchSuggestions,
+        dom.desktopSearchInput,
+        dom.desktopClearSearchBtn
+      );
+    }
+  });
+
+  dom.desktopClearSearchBtn?.addEventListener("click", () => {
+    clearTimeout(state.searchDebounceTimer);
+    if (dom.desktopSearchInput) dom.desktopSearchInput.value = "";
+    if (dom.searchInput) dom.searchInput.value = "";
+    if (dom.desktopClearSearchBtn) dom.desktopClearSearchBtn.hidden = true;
+    if (dom.clearSearchBtn) dom.clearSearchBtn.hidden = true;
+    hideSearchSuggestions();
+    resetSearchToCategories();
+  });
+
   document.addEventListener("click", (event) => {
-    if (!event.target.closest("#view-search")) {
+    if (!event.target.closest("#view-search") && !event.target.closest(".topbar-center")) {
       hideSearchSuggestions();
     }
   });
+
+  document.addEventListener("keydown", handleGlobalKeyboardShortcut);
 
   dom.searchList.addEventListener("pointerdown", () => {
     state.isPressingSearch = true;
@@ -844,20 +919,62 @@ function bindEvents() {
   });
   dom.miniPlayBtn.addEventListener("click", togglePlayPause);
   dom.npPlayBtn.addEventListener("click", togglePlayPause);
+  dom.dpPlayBtn?.addEventListener("click", togglePlayPause);
   dom.miniNextBtn.addEventListener("click", () => playNext(false));
   dom.npNextBtn.addEventListener("click", () => playNext(false));
+  dom.dpNextBtn?.addEventListener("click", () => playNext(false));
   dom.npPrevBtn.addEventListener("click", playPrevious);
+  dom.dpPrevBtn?.addEventListener("click", playPrevious);
 
   dom.npFavBtn.addEventListener("click", () => {
     if (state.currentSong) {
       toggleFavorite(state.currentSong);
     }
   });
+  dom.dpFavBtn?.addEventListener("click", () => {
+    if (state.currentSong) {
+      toggleFavorite(state.currentSong);
+    }
+  });
+
+  dom.rpArtist?.addEventListener("click", () => {
+    const song = state.currentSong;
+    if (!song?.artist) return;
+    openArtistPage({
+      name: cleanArtistForLyrics(song.artist) || song.artist,
+      artistId: song.artistId || "",
+      language: song.language,
+    });
+  });
+
+  dom.dpArtist?.addEventListener("click", () => {
+    const song = state.currentSong;
+    if (!song?.artist) return;
+    openArtistPage({
+      name: cleanArtistForLyrics(song.artist) || song.artist,
+      artistId: song.artistId || "",
+      language: song.language,
+    });
+  });
+
+  dom.rpTabLyrics?.addEventListener("click", () => switchRightPanelTab("lyrics"));
+  dom.rpTabQueue?.addEventListener("click", () => switchRightPanelTab("queue"));
+  dom.dpQueueBtn?.addEventListener("click", () => {
+    if (!state.currentSong) return;
+    const nextTab = state.rightPanelTab === "queue" ? "lyrics" : "queue";
+    switchRightPanelTab(nextTab);
+  });
+  dom.dpExpandBtn?.addEventListener("click", openNowPlaying);
+  dom.dpVolumeSlider?.addEventListener("input", () => {
+    setPlayerVolume(Number(dom.dpVolumeSlider.value));
+  });
 
   dom.wrongSongBtn.addEventListener("click", handleWrongSong);
 
-  dom.npSeekBar.addEventListener("click", handleSeekClick);
+  dom.npSeekBar.addEventListener("click", (e) => handleSeekClick(e, dom.npSeekBar));
   dom.npSeekBar.addEventListener("keydown", handleSeekKey);
+  dom.dpSeekBar?.addEventListener("click", (e) => handleSeekClick(e, dom.dpSeekBar));
+  dom.dpSeekBar?.addEventListener("keydown", handleSeekKey);
 
   // Now Playing modes & Lyrics
   dom.npModeButtons.forEach((btn) => {
@@ -1049,6 +1166,7 @@ function syncOverlayVisibility() {
     dom.viewLibrary.hidden = true;
     dom.viewProfile.hidden = true;
     dom.chipsNav.hidden = true;
+    if (dom.desktopChipsNav) dom.desktopChipsNav.hidden = true;
     dom.headerRefreshBtn.hidden = true;
   } else {
     dom.viewHome.hidden = state.activeNav !== "home";
@@ -1057,11 +1175,14 @@ function syncOverlayVisibility() {
     dom.viewLibrary.hidden = state.activeNav !== "library";
     dom.viewProfile.hidden = state.activeNav !== "profile";
     dom.chipsNav.hidden = state.activeNav !== "home";
+    if (dom.desktopChipsNav) dom.desktopChipsNav.hidden = state.activeNav !== "home";
     dom.headerRefreshBtn.hidden = state.activeNav !== "home";
   }
+  updateDesktopHistoryButtons();
 }
 
 function pushScreenToStack(entry) {
+  state.forwardStack = [];
   state.screenStack.push(entry);
   syncOverlayVisibility();
   if (dom.mainScroll) dom.mainScroll.scrollTop = 0;
@@ -1346,6 +1467,220 @@ async function triggerRefreshWithPtrAnimation(targetView = state.activeNav) {
   setPtrVisual(0, "idle");
 }
 
+function isDesktopViewport() {
+  return typeof window !== "undefined" && window.innerWidth >= 1024;
+}
+
+function updateDesktopHistoryButtons() {
+  const canBack = state.screenStack.length > 0 || state.navBackStack.length > 0;
+  const canFwd = state.forwardStack.length > 0 || state.navForwardStack.length > 0;
+  if (dom.desktopBackBtn) dom.desktopBackBtn.disabled = !canBack;
+  if (dom.desktopForwardBtn) dom.desktopForwardBtn.disabled = !canFwd;
+}
+
+function navigateDesktopBack() {
+  if (state.screenStack.length > 0) {
+    const popped = state.screenStack.pop();
+    if (popped) state.forwardStack.push(popped);
+    syncOverlayVisibility();
+    const newTop = state.screenStack[state.screenStack.length - 1];
+    if (newTop) restoreScreenEntry(newTop);
+    updateDesktopHistoryButtons();
+    return;
+  }
+  if (state.navBackStack.length > 0) {
+    const prevNav = state.navBackStack.pop();
+    state.navForwardStack.push(state.activeNav);
+    switchNav(prevNav, { recordHistory: false });
+  }
+}
+
+function navigateDesktopForward() {
+  if (state.forwardStack.length > 0) {
+    const nextEntry = state.forwardStack.pop();
+    if (nextEntry) {
+      state.screenStack.push(nextEntry);
+      syncOverlayVisibility();
+      restoreScreenEntry(nextEntry);
+    }
+    updateDesktopHistoryButtons();
+    return;
+  }
+  if (state.navForwardStack.length > 0) {
+    const nextNav = state.navForwardStack.pop();
+    state.navBackStack.push(state.activeNav);
+    switchNav(nextNav, { recordHistory: false });
+  }
+}
+
+function switchRightPanelTab(tab) {
+  state.rightPanelTab = tab === "queue" ? "queue" : "lyrics";
+  dom.rpTabLyrics?.classList.toggle("is-active", state.rightPanelTab === "lyrics");
+  dom.rpTabQueue?.classList.toggle("is-active", state.rightPanelTab === "queue");
+  dom.rpTabLyrics?.setAttribute("aria-selected", String(state.rightPanelTab === "lyrics"));
+  dom.rpTabQueue?.setAttribute("aria-selected", String(state.rightPanelTab === "queue"));
+  dom.dpQueueBtn?.classList.toggle("is-active", state.rightPanelTab === "queue");
+  syncRightPanelView();
+}
+
+function syncRightPanelView() {
+  if (!isDesktopViewport() || state.isNowPlayingOpen) {
+    if (dom.desktopQueuePanel) dom.desktopQueuePanel.hidden = true;
+    return;
+  }
+  const showQueue = state.rightPanelTab === "queue";
+  if (dom.npMain) dom.npMain.hidden = showQueue;
+  if (dom.desktopQueuePanel) dom.desktopQueuePanel.hidden = !showQueue;
+  if (dom.npLyricsView) dom.npLyricsView.hidden = showQueue;
+
+  if (!showQueue && state.currentSong && ENABLE_LYRICS) {
+    if (dom.lyricsToolbar) dom.lyricsToolbar.hidden = false;
+    if (dom.lyricsScrollContainer) dom.lyricsScrollContainer.hidden = false;
+    if (dom.lyricsGoogleCard) dom.lyricsGoogleCard.hidden = true;
+    if (state.lyrics.status === "idle") {
+      fetchLyricsForSong(state.currentSong);
+    } else if (state.lyrics.status === "synced") {
+      startLyricsPolling();
+      syncLyricsToCurrentTime();
+    }
+  } else if (showQueue) {
+    renderDesktopQueue();
+  }
+}
+
+function renderDesktopQueue() {
+  if (!dom.desktopQueueList) return;
+  dom.desktopQueueList.innerHTML = "";
+  const list = state.queue || [];
+  if (list.length === 0) {
+    dom.desktopQueueList.innerHTML = `<p class="muted-copy">Queue is empty.</p>`;
+    return;
+  }
+  const fragment = document.createDocumentFragment();
+  list.forEach((song, idx) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `queue-item-btn${idx === state.queueIndex ? " is-current" : ""}`;
+    const art = getPrimaryCoverUrl(song, 300);
+    if (art) {
+      const img = document.createElement("img");
+      img.className = "queue-item-art";
+      img.src = art;
+      img.alt = "";
+      img.loading = "lazy";
+      btn.appendChild(img);
+    }
+    const meta = document.createElement("span");
+    meta.className = "queue-item-meta";
+    const t = document.createElement("span");
+    t.className = "queue-item-title";
+    t.textContent = song.title;
+    const s = document.createElement("span");
+    s.className = "queue-item-sub";
+    s.textContent = song.artist;
+    meta.append(t, s);
+    btn.appendChild(meta);
+    btn.addEventListener("click", () => playFromList(list, idx));
+    fragment.appendChild(btn);
+  });
+  dom.desktopQueueList.appendChild(fragment);
+}
+
+function setPlayerVolume(val) {
+  const clamped = Math.min(100, Math.max(0, Number(val) || 0));
+  state.desktopVolume = clamped;
+  if (dom.dpVolumeSlider && Number(dom.dpVolumeSlider.value) !== clamped) {
+    dom.dpVolumeSlider.value = String(clamped);
+  }
+  if (state.player && state.playerReady && typeof state.player.setVolume === "function") {
+    try {
+      state.player.setVolume(clamped);
+    } catch {
+      // Ignore YT volume errors
+    }
+  }
+  if (state.previewAudio) {
+    state.previewAudio.volume = clamped / 100;
+  }
+}
+
+function handleGlobalKeyboardShortcut(event) {
+  if (!isDesktopViewport()) return;
+  if (event.metaKey || event.ctrlKey || event.altKey) return;
+  const target = event.target;
+  const tag = target?.tagName || "";
+  if (
+    tag === "INPUT" ||
+    tag === "TEXTAREA" ||
+    tag === "SELECT" ||
+    target?.isContentEditable
+  ) {
+    return;
+  }
+  if (event.code === "Space") {
+    if (tag === "BUTTON" && target !== document.body) return;
+    event.preventDefault();
+    togglePlayPause();
+  } else if (event.code === "KeyN") {
+    event.preventDefault();
+    playNext(false);
+  } else if (event.code === "KeyP") {
+    event.preventDefault();
+    playPrevious();
+  }
+}
+
+function renderSidebarMoods() {
+  if (!dom.sidebarMoodsList) return;
+  dom.sidebarMoodsList.innerHTML = "";
+  const fragment = document.createDocumentFragment();
+  MOOD_RECIPES.forEach((recipe) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "sidebar-mood-btn";
+    btn.textContent = recipe.title;
+    btn.addEventListener("click", () => {
+      openMoodPlaylistPage(recipe.id, state.selectedLanguage || "All");
+    });
+    fragment.appendChild(btn);
+  });
+  dom.sidebarMoodsList.appendChild(fragment);
+}
+
+function renderSidebarArtists() {
+  if (!dom.sidebarArtistsList) return;
+  dom.sidebarArtistsList.innerHTML = "";
+  if (!state.followedArtists || state.followedArtists.length === 0) {
+    dom.sidebarArtistsList.innerHTML = `<p class="muted-copy" style="padding:0 6px;font-size:0.74rem;">Follow artists to pin them here</p>`;
+    return;
+  }
+  const fragment = document.createDocumentFragment();
+  state.followedArtists.slice(0, 10).forEach((artist) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "sidebar-artist-chip";
+    const av = document.createElement("span");
+    av.className = "sidebar-artist-avatar";
+    const meta = getCachedArtistMeta(artist.name);
+    const photo = meta?.photo || (isValidArtistPhotoUrl(artist.image) ? artist.image : "");
+    if (photo) {
+      const img = document.createElement("img");
+      img.src = photo;
+      img.alt = artist.name;
+      img.loading = "lazy";
+      av.appendChild(img);
+    } else {
+      av.textContent = getInitials(artist.name);
+    }
+    const label = document.createElement("span");
+    label.textContent = artist.name;
+    btn.append(av, label);
+    btn.addEventListener("click", () => openArtistPage(artist));
+    fragment.appendChild(btn);
+  });
+  dom.sidebarArtistsList.appendChild(fragment);
+}
+
 function initPullToRefresh() {
   const scroller = dom.mainScroll;
   if (!scroller) return;
@@ -1360,6 +1695,7 @@ function initPullToRefresh() {
 
   const canStartAtTarget = (target) => {
     if (
+      isDesktopViewport() ||
       state.isNowPlayingOpen ||
       state.screenStack.length > 0 ||
       state.ptrActiveRefresh ||
@@ -1517,7 +1853,15 @@ function handleLogoHomeClick() {
   }
 }
 
-function switchNav(navName) {
+function switchNav(navName, { recordHistory = true } = {}) {
+  const prevNav = state.activeNav;
+  if (recordHistory && prevNav && prevNav !== navName) {
+    state.navBackStack.push(prevNav);
+    if (state.navBackStack.length > 30) state.navBackStack.shift();
+    state.navForwardStack = [];
+    state.forwardStack = [];
+  }
+
   state.activeNav = navName;
   state.screenStack = [];
   if (state.isNowPlayingOpen) {
@@ -1530,6 +1874,13 @@ function switchNav(navName) {
     if (active) btn.setAttribute("aria-current", "page");
     else btn.removeAttribute("aria-current");
   });
+  dom.sidebarNavItems?.forEach((btn) => {
+    const active = btn.dataset.nav === navName;
+    btn.classList.toggle("is-active", active);
+    if (active) btn.setAttribute("aria-current", "page");
+    else btn.removeAttribute("aria-current");
+  });
+  dom.desktopProfileBtn?.classList.toggle("is-active", navName === "profile");
   updateBottomNavPill(navName, { animate: true });
 
   syncOverlayVisibility();
@@ -1560,28 +1911,31 @@ function switchLibraryTab(tab) {
 }
 
 function renderLanguageChips() {
-  dom.languageChips.innerHTML = "";
-  CHIP_LANGUAGES.forEach((lang) => {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "lang-chip";
-    btn.role = "tab";
-    btn.textContent = lang;
-    const isActive = state.selectedLanguage === lang;
-    btn.classList.toggle("is-active", isActive);
-    btn.setAttribute("aria-selected", String(isActive));
+  const containers = [dom.languageChips, dom.desktopLanguageChips].filter(Boolean);
+  containers.forEach((container) => {
+    container.innerHTML = "";
+    CHIP_LANGUAGES.forEach((lang) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "lang-chip";
+      btn.role = "tab";
+      btn.textContent = lang;
+      const isActive = state.selectedLanguage === lang;
+      btn.classList.toggle("is-active", isActive);
+      btn.setAttribute("aria-selected", String(isActive));
 
-    btn.addEventListener("click", () => {
-      state.screenStack = [];
-      syncOverlayVisibility();
-      state.selectedLanguage = lang;
-      renderLanguageChips();
-      if (state.activeNav === "home") {
-        renderHomeScreen();
-      }
+      btn.addEventListener("click", () => {
+        state.screenStack = [];
+        syncOverlayVisibility();
+        state.selectedLanguage = lang;
+        renderLanguageChips();
+        if (state.activeNav === "home") {
+          renderHomeScreen();
+        }
+      });
+
+      container.appendChild(btn);
     });
-
-    dom.languageChips.appendChild(btn);
   });
 }
 
@@ -2620,7 +2974,6 @@ const MOOD_RECIPES = [
     group: "chill",
     title: "Melody",
     sub: "Soothing tunes",
-    gradient: "linear-gradient(135deg, #6366f1, #d946ef)",
     terms: ["melody songs", "soft songs", "evergreen melodies", "slow songs", "soothing"],
   },
   {
@@ -2628,7 +2981,6 @@ const MOOD_RECIPES = [
     group: "chill",
     title: "Mellow",
     sub: "Soft & easy",
-    gradient: "linear-gradient(135deg, #7c3aed, #db2777)",
     terms: ["mellow chill", "soft melody", "acoustic chill", "calm songs", "unplugged"],
   },
   {
@@ -2636,7 +2988,6 @@ const MOOD_RECIPES = [
     group: "chill",
     title: "Feel Good",
     sub: "Bright vibes",
-    gradient: "linear-gradient(135deg, #ec4899, #f59e0b)",
     terms: ["feel good hits", "happy songs", "upbeat melody", "breezy hits", "cheerful"],
   },
   {
@@ -2644,7 +2995,6 @@ const MOOD_RECIPES = [
     group: "chill",
     title: "1 AM Feels",
     sub: "Late night mood",
-    gradient: "linear-gradient(135deg, #312e81, #9333ea)",
     terms: ["late night chill", "unplugged slow", "midnight vibes", "slow melody", "night drive"],
   },
   {
@@ -2652,7 +3002,6 @@ const MOOD_RECIPES = [
     group: "chill",
     title: "Rain Songs",
     sub: "Monsoon magic",
-    gradient: "linear-gradient(135deg, #0284c7, #7e22ce)",
     terms: ["rain songs", "monsoon hits", "varsham songs", "rainy day", "breeze melody"],
   },
   {
@@ -2660,7 +3009,6 @@ const MOOD_RECIPES = [
     group: "chill",
     title: "Travel Songs",
     sub: "Highway soundtrack",
-    gradient: "linear-gradient(135deg, #0d9488, #8b5cf6)",
     terms: ["road trip hits", "travel songs", "highway songs", "drive hits", "journey songs"],
   },
   {
@@ -2668,7 +3016,6 @@ const MOOD_RECIPES = [
     group: "nostalgia",
     title: "Old Melody",
     sub: "Pre-2000 classics",
-    gradient: "linear-gradient(135deg, #92400e, #b83fc9)",
     yearMax: 1999,
     eraArtistsByLang: {
       Telugu: ["S. P. Balasubrahmanyam", "P. Susheela", "S. Janaki", "K. S. Chithra", "Ghantasala", "Ilaiyaraaja", "Ramesh Naidu"],
@@ -2683,7 +3030,6 @@ const MOOD_RECIPES = [
     group: "nostalgia",
     title: "90s Hits",
     sub: "Golden decade",
-    gradient: "linear-gradient(135deg, #7e22ce, #e11d48)",
     yearMin: 1990,
     yearMax: 1999,
     eraArtistsByLang: {
@@ -2699,7 +3045,6 @@ const MOOD_RECIPES = [
     group: "nostalgia",
     title: "2000s Love Songs",
     sub: "2000–2009 romance",
-    gradient: "linear-gradient(135deg, #be185d, #6d28d9)",
     yearMin: 2000,
     yearMax: 2009,
     eraArtistsByLang: {
@@ -2715,7 +3060,6 @@ const MOOD_RECIPES = [
     group: "nostalgia",
     title: "Sad Songs",
     sub: "Viraham & heartbreak",
-    gradient: "linear-gradient(135deg, #4338ca, #9d174d)",
     terms: ["sad songs", "heartbreak", "pain", "viraham", "emotional"],
   },
   {
@@ -2723,7 +3067,6 @@ const MOOD_RECIPES = [
     group: "nostalgia",
     title: "Devotional",
     sub: "Peace & bhakti",
-    gradient: "linear-gradient(135deg, #9333ea, #d97706)",
     terms: ["devotional", "bhakti songs", "temple songs", "stothram", "suprabhatam"],
   },
   {
@@ -2731,7 +3074,6 @@ const MOOD_RECIPES = [
     group: "energy",
     title: "Mass Beats",
     sub: "High energy",
-    gradient: "linear-gradient(135deg, #be123c, #a855f7)",
     terms: ["mass songs", "mass beats", "item songs", "action mass", "dance mass"],
   },
   {
@@ -2739,7 +3081,6 @@ const MOOD_RECIPES = [
     group: "energy",
     title: "Folk and Janapada",
     sub: "Roots & beats",
-    gradient: "linear-gradient(135deg, #c026d3, #ea580c)",
     terms: ["folk songs", "janapada", "telugu folk", "village folk", "folk beats"],
   },
   {
@@ -2747,7 +3088,6 @@ const MOOD_RECIPES = [
     group: "energy",
     title: "DJ and Remix",
     sub: "Club & bass",
-    gradient: "linear-gradient(135deg, #e11d48, #9333ea)",
     terms: ["dj remix", "remix hits", "club mix", "dj songs", "party remix"],
   },
   {
@@ -2755,7 +3095,6 @@ const MOOD_RECIPES = [
     group: "energy",
     title: "Party",
     sub: "Dance floor",
-    gradient: "linear-gradient(135deg, #f43f5e, #c026d3)",
     terms: ["party songs", "dance hits", "club hits", "celebration songs", "dj party"],
   },
   {
@@ -2763,7 +3102,6 @@ const MOOD_RECIPES = [
     group: "energy",
     title: "Workout",
     sub: "Pump up energy",
-    gradient: "linear-gradient(135deg, #dc2626, #7c3aed)",
     terms: ["workout hits", "gym motivational", "pump up", "energetic beats", "running hits"],
   },
 ];
@@ -3148,51 +3486,81 @@ async function fetchMoodPlaylistTracks(
   return seededShuffleByKey(ranked, `${recipe.id}:${recipe.title}:${effectiveLang}`);
 }
 
-function getUniqueCollageCovers(songs, size = 300, maxCovers = 4) {
-  const covers = [];
-  const seenUrls = new Set();
-  const seenCollectionIds = new Set();
+const BANNED_COVER_WORDS_RE = /\b(version|dubbed|mix|hits|compilation|various)\b/i;
 
-  for (const s of songs || []) {
-    if (!s) continue;
-    const colId = s.collectionId ? String(s.collectionId) : "";
-    if (colId && seenCollectionIds.has(colId)) continue;
-
-    const url = getPrimaryCoverUrl(s, size);
-    if (!url) continue;
-    const normUrl = url.replace(/\/\d+x\d+(bb)?/i, "");
-    if (seenUrls.has(url) || seenUrls.has(normUrl)) continue;
-
-    if (colId) seenCollectionIds.add(colId);
-    seenUrls.add(url);
-    seenUrls.add(normUrl);
-    covers.push(url);
-    if (covers.length === maxCovers) break;
-  }
-  return covers;
+function normalizeCoverKey(url) {
+  return String(url || "").trim().replace(/\/\d+x\d+(bb)?/i, "");
 }
 
-function renderCollageImages(containerEl, songs, size = 300, seedKey = "") {
-  containerEl.innerHTML = "";
-  const orderedSongs = seedKey ? seededShuffleByKey(songs, seedKey) : songs;
-  const covers = getUniqueCollageCovers(orderedSongs, size, 4);
+function getUsedMoodCoverUrlsOnScreen(excludeSection = null) {
+  const used = new Set();
+  document.querySelectorAll(".mood-card[data-cover-url]").forEach((el) => {
+    if (excludeSection && excludeSection.contains(el)) return;
+    const norm = normalizeCoverKey(el.dataset.coverUrl);
+    if (norm) used.add(norm);
+  });
+  return used;
+}
 
-  if (covers.length === 0) {
-    containerEl.dataset.collageCount = "4";
-    for (let i = 0; i < 4; i += 1) {
-      const cell = document.createElement("div");
-      cell.className = "mood-collage-cell-fallback";
-      containerEl.appendChild(cell);
+function selectPlaylistSingleCover(recipe, songs, language, usedUrlsSet, size = 300) {
+  if (PLAYLIST_COVER_MODE === "text") return "";
+
+  const effectiveLang =
+    language !== "All" ? language : computeTasteProfile().topLanguage || "Telugu";
+  const cacheKey = `${PLAYLIST_COVER_CACHE_PREFIX}${recipe.id}:${effectiveLang}`;
+  const cached = getMemoryOrStorageCache(cacheKey, PLAYLIST_COVER_TTL_MS, true);
+  if (cached && typeof cached === "string") {
+    const sized = sizeItunesUrl(cached, size);
+    const norm = normalizeCoverKey(sized);
+    if (norm && !usedUrlsSet.has(norm)) {
+      return sized;
     }
-    return;
   }
 
-  containerEl.dataset.collageCount = String(covers.length);
-  covers.forEach((url) => {
-    const img = document.createElement("img");
-    attachLazyFadeImg(img, url, { alt: "" });
-    containerEl.appendChild(img);
-  });
+  const top10 = (songs || []).slice(0, 10);
+  for (const s of top10) {
+    if (!s) continue;
+    if (effectiveLang !== "All" && s.language && s.language !== effectiveLang) continue;
+    if (BANNED_COVER_WORDS_RE.test(s.album || "")) continue;
+
+    const rawUrl = getPrimaryCoverUrl(s, size);
+    if (!rawUrl) continue;
+    const norm = normalizeCoverKey(rawUrl);
+    if (!norm || usedUrlsSet.has(norm)) continue;
+
+    setMemoryAndStorageCache(cacheKey, rawUrl);
+    return rawUrl;
+  }
+
+  return "";
+}
+
+function renderMoodTextTile(containerEl, titleText) {
+  containerEl.innerHTML = "";
+  const tile = document.createElement("div");
+  tile.className = "mood-text-tile";
+
+  const heading = document.createElement("span");
+  heading.className = "mood-text-tile-title";
+  heading.textContent = titleText;
+
+  const line = document.createElement("span");
+  line.className = "mood-text-tile-line";
+  line.setAttribute("aria-hidden", "true");
+
+  tile.append(heading, line);
+  containerEl.appendChild(tile);
+}
+
+function renderPlaylistSingleCoverInto(containerEl, titleText, coverUrl) {
+  containerEl.innerHTML = "";
+  if (!coverUrl) {
+    renderMoodTextTile(containerEl, titleText);
+    return;
+  }
+  const img = document.createElement("img");
+  attachLazyFadeImg(img, coverUrl, { alt: titleText });
+  containerEl.appendChild(img);
 }
 
 function renderMoodCardsRowInto(section, recipes, lang, songsMap = {}) {
@@ -3200,21 +3568,28 @@ function renderMoodCardsRowInto(section, recipes, lang, songsMap = {}) {
   if (!row) return;
   row.innerHTML = "";
 
+  const usedCoverUrls = getUsedMoodCoverUrlsOnScreen(section);
   const fragment = document.createDocumentFragment();
   recipes.forEach((recipe) => {
     const card = document.createElement("button");
     card.type = "button";
     card.className = "mood-card";
-    card.style.background = recipe.gradient;
     card.dataset.moodId = recipe.id;
 
-    const collage = document.createElement("div");
-    collage.className = "mood-collage";
-    renderCollageImages(collage, songsMap[recipe.id] || [], 300, `${recipe.id}:${recipe.title}:${lang}`);
+    const orderedSongs = songsMap[recipe.id]
+      ? seededShuffleByKey(songsMap[recipe.id], `${recipe.id}:${recipe.title}:${lang}`)
+      : [];
+    const coverUrl = selectPlaylistSingleCover(recipe, orderedSongs, lang, usedCoverUrls, 300);
+    if (coverUrl) {
+      usedCoverUrls.add(normalizeCoverKey(coverUrl));
+      card.dataset.coverUrl = coverUrl;
+    } else {
+      delete card.dataset.coverUrl;
+    }
 
-    const fade = document.createElement("div");
-    fade.className = "mood-card-fade";
-    fade.setAttribute("aria-hidden", "true");
+    const coverBox = document.createElement("div");
+    coverBox.className = "mood-cover-box";
+    renderPlaylistSingleCoverInto(coverBox, recipe.title, coverUrl);
 
     const meta = document.createElement("div");
     meta.className = "mood-card-meta";
@@ -3226,7 +3601,7 @@ function renderMoodCardsRowInto(section, recipes, lang, songsMap = {}) {
     sub.textContent = recipe.sub;
 
     meta.append(title, sub);
-    card.append(collage, fade, meta);
+    card.append(coverBox, meta);
     card.addEventListener("click", () => openMoodPlaylistPage(recipe.id, lang));
     fragment.appendChild(card);
   });
@@ -3255,8 +3630,8 @@ async function openMoodPlaylistPage(recipeId, language = "Telugu", { fromRestore
 
   dom.playlistPageTitle.textContent = recipe.title;
   dom.playlistPageSub.textContent = `${language} • ${recipe.sub}`;
-  dom.playlistCollage.style.background = recipe.gradient;
-  renderCollageImages(dom.playlistCollage, [], 300);
+  const initCover = selectPlaylistSingleCover(recipe, [], language, new Set(), 600);
+  renderPlaylistSingleCoverInto(dom.playlistCollage, recipe.title, initCover);
   dom.playlistEmpty.hidden = true;
   dom.playlistLoadMoreWrap.hidden = true;
   dom.playlistTracksList.innerHTML = createTrackSkeletonsMarkup(6);
@@ -3288,12 +3663,8 @@ async function loadPlaylistPageBatch(token, { append = false } = {}) {
       : batch;
     state.playlistPageState.songs = merged;
     dom.playlistPageSub.textContent = `${effectiveLang} • ${recipe.sub} • ${merged.length} songs`;
-    renderCollageImages(
-      dom.playlistCollage,
-      merged,
-      300,
-      `${recipe.id}:${recipe.title}:${effectiveLang}`
-    );
+    const singleCover = selectPlaylistSingleCover(recipe, merged, effectiveLang, new Set(), 600);
+    renderPlaylistSingleCoverInto(dom.playlistCollage, recipe.title, singleCover);
     renderAlbumTrackList(dom.playlistTracksList, merged, { sequentialNumbers: true });
     dom.playlistEmpty.hidden = merged.length > 0;
   };
@@ -3362,8 +3733,32 @@ function createPlaceholderSection(
   section.dataset.homeRowKey = rowKey;
 
   const head = buildRowSectionHeader(title, onSeeAll, subtitleLabel);
+  const shelfWrap = document.createElement("div");
+  shelfWrap.className = "row-shelf-wrap";
+
+  const prevArrow = document.createElement("button");
+  prevArrow.type = "button";
+  prevArrow.className = "row-scroll-arrow is-prev";
+  prevArrow.setAttribute("aria-label", `Scroll ${title} left`);
+  prevArrow.innerHTML =
+    '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4"><path d="m15 18-6-6 6-6"/></svg>';
+
+  const nextArrow = document.createElement("button");
+  nextArrow.type = "button";
+  nextArrow.className = "row-scroll-arrow is-next";
+  nextArrow.setAttribute("aria-label", `Scroll ${title} right`);
+  nextArrow.innerHTML =
+    '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4"><path d="m9 18 6-6-6-6"/></svg>';
+
   const row = document.createElement("div");
   row.className = "horiz-row";
+
+  prevArrow.addEventListener("click", () => {
+    row.scrollBy({ left: -380, behavior: "smooth" });
+  });
+  nextArrow.addEventListener("click", () => {
+    row.scrollBy({ left: 380, behavior: "smooth" });
+  });
 
   if (kind === "songs") {
     row.innerHTML = Array.from({ length: 4 })
@@ -3381,7 +3776,8 @@ function createPlaceholderSection(
       .join("");
   }
 
-  section.append(head, row);
+  shelfWrap.append(prevArrow, row, nextArrow);
+  section.append(head, shelfWrap);
   dom.homeRows.appendChild(section);
   return section;
 }
@@ -4294,6 +4690,57 @@ function bindCoverElement(imgEl, wrapEl, song, { size = 300 } = {}) {
   }
 }
 
+function buildSongCardElement(song, list, index) {
+  const card = document.createElement("article");
+  card.className = "album-card";
+  card.dataset.songId = song.id;
+  if (state.currentSong?.id === song.id) {
+    card.classList.add("is-playing");
+  }
+
+  const trigger = document.createElement("button");
+  trigger.type = "button";
+  trigger.className = "album-card-trigger";
+  trigger.addEventListener("click", () => playFromList(list, index));
+
+  const artWrap = document.createElement("div");
+  artWrap.className = "square-art-wrap";
+
+  const img = document.createElement("img");
+  artWrap.appendChild(img);
+  bindCoverElement(img, artWrap, song);
+
+  if (state.currentSong?.id === song.id) {
+    const badge = document.createElement("span");
+    badge.className = "playing-pill";
+    badge.textContent = "Playing";
+    artWrap.appendChild(badge);
+  }
+
+  const titleEl = document.createElement("h3");
+  titleEl.className = "card-title";
+  titleEl.textContent = song.title;
+
+  trigger.append(artWrap, titleEl);
+
+  const artistBtn = document.createElement("button");
+  artistBtn.type = "button";
+  artistBtn.className = "card-artist-btn";
+  artistBtn.textContent = song.artist;
+  artistBtn.addEventListener("click", (event) => {
+    event.stopPropagation();
+    openArtistPage({
+      name: cleanArtistForLyrics(song.artist) || song.artist,
+      artistId: song.artistId || "",
+      language: song.language,
+    });
+  });
+
+  const favBtn = createCardFavButton(song);
+  card.append(trigger, artistBtn, favBtn);
+  return card;
+}
+
 function fillAlbumRowSection(section, songs) {
   const row = section.querySelector(".horiz-row");
   if (!row) return;
@@ -4310,55 +4757,7 @@ function fillAlbumRowSection(section, songs) {
   const fragment = document.createDocumentFragment();
 
   displaySongs.forEach((song, index) => {
-    const card = document.createElement("article");
-    card.className = "album-card";
-    card.dataset.songId = song.id;
-    if (state.currentSong?.id === song.id) {
-      card.classList.add("is-playing");
-    }
-
-    const trigger = document.createElement("button");
-    trigger.type = "button";
-    trigger.className = "album-card-trigger";
-    trigger.addEventListener("click", () => playFromList(displaySongs, index));
-
-    const artWrap = document.createElement("div");
-    artWrap.className = "square-art-wrap";
-
-    const img = document.createElement("img");
-    artWrap.appendChild(img);
-    bindCoverElement(img, artWrap, song);
-
-    if (state.currentSong?.id === song.id) {
-      const badge = document.createElement("span");
-      badge.className = "playing-pill";
-      badge.textContent = "Playing";
-      artWrap.appendChild(badge);
-    }
-
-    const titleEl = document.createElement("h3");
-    titleEl.className = "card-title";
-    titleEl.textContent = song.title;
-
-    trigger.append(artWrap, titleEl);
-
-    const artistBtn = document.createElement("button");
-    artistBtn.type = "button";
-    artistBtn.className = "card-artist-btn";
-    artistBtn.textContent = song.artist;
-    artistBtn.addEventListener("click", (event) => {
-      event.stopPropagation();
-      openArtistPage({
-        name: cleanArtistForLyrics(song.artist) || song.artist,
-        artistId: song.artistId || "",
-        language: song.language,
-      });
-    });
-
-    const favBtn = createCardFavButton(song);
-
-    card.append(trigger, artistBtn, favBtn);
-    fragment.appendChild(card);
+    fragment.appendChild(buildSongCardElement(song, displaySongs, index));
   });
 
   row.appendChild(fragment);
@@ -4780,6 +5179,7 @@ function toggleFollowArtist(artistObj) {
   saveJson(FOLLOWED_ARTISTS_KEY, state.followedArtists);
   updateArtistFollowButton();
   updateLibraryUI();
+  renderSidebarArtists();
   refreshHomeRecommendationsQuietly();
 }
 
@@ -5260,9 +5660,19 @@ async function openAlbumPage(params, { fromRestore = false } = {}) {
           };
         }
 
-        // Keep only results with wrapperType === "track" (skip album entry), sorted by discNumber & trackNumber
+        // Keep only tracks belonging to this exact album (matching collectionId or album title)
+        const targetAlbNorm = normalizeSearchText(resolvedMeta.title || baseAlbum.title);
         tracks = results
-          .filter((r) => r.wrapperType === "track" && r.trackId)
+          .filter((r) => {
+            if (r.wrapperType !== "track" || !r.trackId) return false;
+            if (collectionId && r.collectionId && String(r.collectionId) !== String(collectionId)) {
+              return false;
+            }
+            if (!collectionId && targetAlbNorm && r.collectionName) {
+              return normalizeSearchText(r.collectionName) === targetAlbNorm;
+            }
+            return true;
+          })
           .sort(
             (a, b) =>
               (Number(a.discNumber) || 1) - (Number(b.discNumber) || 1) ||
@@ -5686,7 +6096,15 @@ async function fetchAndRenderCategoryPage(token, { append = false } = {}) {
         ? `${category.title} • ${merged.length} songs`
         : `${language} ${category.title} • ${merged.length} songs`;
 
-    renderTrackList(dom.categorySongsList, merged);
+    dom.categorySongsList.classList.toggle("desktop-seeall-grid", isDesktopViewport());
+    if (isDesktopViewport()) {
+      dom.categorySongsList.innerHTML = "";
+      const frag = document.createDocumentFragment();
+      merged.forEach((song, idx) => frag.appendChild(buildSongCardElement(song, merged, idx)));
+      dom.categorySongsList.appendChild(frag);
+    } else {
+      renderTrackList(dom.categorySongsList, merged);
+    }
     dom.categoryEmpty.hidden = merged.length > 0;
     dom.categoryLoadMoreWrap.hidden = batch.length === 0 || (append && addedCount === 0);
   } catch (err) {
@@ -6095,9 +6513,11 @@ function renderSearchAlbumsGroup(albums) {
 }
 
 function hideSearchSuggestions() {
-  if (!dom.searchSuggestions) return;
-  dom.searchSuggestions.hidden = true;
-  dom.searchSuggestions.innerHTML = "";
+  [dom.searchSuggestions, dom.desktopSearchSuggestions].forEach((box) => {
+    if (!box) return;
+    box.hidden = true;
+    box.innerHTML = "";
+  });
 }
 
 function getLocalSearchSuggestions(rawQuery, maxItems = 5) {
@@ -6161,15 +6581,70 @@ function getLocalSearchSuggestions(rawQuery, maxItems = 5) {
   return scored.slice(0, maxItems).map((entry) => entry.item);
 }
 
-function renderSearchSuggestions(rawQuery) {
-  if (!dom.searchSuggestions) return;
-  const matches = getLocalSearchSuggestions(rawQuery, 5);
-  if (matches.length === 0) {
+function submitSearchQuery(rawVal) {
+  clearTimeout(state.searchDebounceTimer);
+  hideSearchSuggestions();
+  const q = String(rawVal || "").trim();
+  if (dom.searchInput && dom.searchInput.value !== rawVal) dom.searchInput.value = rawVal;
+  if (dom.desktopSearchInput && dom.desktopSearchInput.value !== rawVal) {
+    dom.desktopSearchInput.value = rawVal;
+  }
+  if (dom.clearSearchBtn) dom.clearSearchBtn.hidden = !rawVal;
+  if (dom.desktopClearSearchBtn) dom.desktopClearSearchBtn.hidden = !rawVal;
+  if (!q) {
+    resetSearchToCategories();
+    return;
+  }
+  if (state.activeNav !== "search" || state.screenStack.length > 0) {
+    switchNav("search");
+  }
+  state.searchQuery = q;
+  state.searchExactMode = false;
+  runSearch(q);
+}
+
+function handleSearchInputChange(val, inputEl, clearBtn, suggestionsEl) {
+  const trimmed = String(val || "").trim();
+  if (dom.searchInput && dom.searchInput !== inputEl) dom.searchInput.value = val;
+  if (dom.desktopSearchInput && dom.desktopSearchInput !== inputEl) {
+    dom.desktopSearchInput.value = val;
+  }
+  if (dom.clearSearchBtn) dom.clearSearchBtn.hidden = val.length === 0;
+  if (dom.desktopClearSearchBtn) dom.desktopClearSearchBtn.hidden = val.length === 0;
+  clearTimeout(state.searchDebounceTimer);
+
+  if (trimmed.length === 0) {
     hideSearchSuggestions();
+    resetSearchToCategories();
     return;
   }
 
-  dom.searchSuggestions.innerHTML = "";
+  if (trimmed.length >= 2) {
+    renderSearchSuggestionsInto(trimmed, suggestionsEl, inputEl, clearBtn);
+  } else {
+    hideSearchSuggestions();
+  }
+
+  state.searchDebounceTimer = setTimeout(() => {
+    if (state.activeNav !== "search" || state.screenStack.length > 0) {
+      switchNav("search");
+    }
+    state.searchQuery = trimmed;
+    state.searchExactMode = false;
+    runSearch(trimmed);
+  }, 300);
+}
+
+function renderSearchSuggestionsInto(rawQuery, container = dom.searchSuggestions, inputEl = dom.searchInput, clearBtn = dom.clearSearchBtn) {
+  if (!container) return;
+  const matches = getLocalSearchSuggestions(rawQuery, 5);
+  if (matches.length === 0) {
+    container.hidden = true;
+    container.innerHTML = "";
+    return;
+  }
+
+  container.innerHTML = "";
   const fragment = document.createDocumentFragment();
 
   matches.forEach((song) => {
@@ -6201,20 +6676,15 @@ function renderSearchSuggestions(rawQuery) {
     btn.appendChild(meta);
 
     btn.addEventListener("click", () => {
-      clearTimeout(state.searchDebounceTimer);
-      dom.searchInput.value = song.title;
-      dom.clearSearchBtn.hidden = false;
-      hideSearchSuggestions();
-      state.searchQuery = song.title;
-      state.searchExactMode = false;
-      runSearch(song.title);
+      if (clearBtn) clearBtn.hidden = false;
+      submitSearchQuery(song.title);
     });
 
     fragment.appendChild(btn);
   });
 
-  dom.searchSuggestions.appendChild(fragment);
-  dom.searchSuggestions.hidden = false;
+  container.appendChild(fragment);
+  container.hidden = false;
 }
 
 function applySearchSongsToList(rankedSongs) {
@@ -7028,6 +7498,13 @@ function toggleFavorite(song) {
   }
   saveJson(FAVORITES_KEY, state.favorites);
   updateLibraryUI();
+  if (state.currentSong && state.currentSong.id === song.id) {
+    const saved = isFavorited(song.id);
+    dom.npFavBtn?.classList.toggle("is-favorited", saved);
+    dom.npFavBtn?.setAttribute("aria-pressed", String(saved));
+    dom.dpFavBtn?.classList.toggle("is-favorited", saved);
+    dom.dpFavBtn?.setAttribute("aria-pressed", String(saved));
+  }
   refreshHomeRecommendationsQuietly();
 }
 
@@ -7733,6 +8210,11 @@ function initYouTubePlayer() {
     events: {
       onReady: () => {
         state.playerReady = true;
+        try {
+          state.player.setVolume(state.desktopVolume);
+        } catch {
+          // Ignore
+        }
         if (state.pendingVideoId) {
           const vid = state.pendingVideoId;
           state.pendingVideoId = null;
@@ -7768,7 +8250,10 @@ function handleYouTubeStateChange(event) {
     startProgressPolling();
 
     // Re-evaluate lyrics duration check against actual YouTube video duration once known
-    if (ENABLE_LYRICS && state.npMode === "lyrics" && state.currentSong) {
+    const lyricsActiveOnScreen =
+      state.npMode === "lyrics" ||
+      (isDesktopViewport() && !state.isNowPlayingOpen && state.rightPanelTab === "lyrics");
+    if (ENABLE_LYRICS && lyricsActiveOnScreen && state.currentSong) {
       if (state.lyrics.rawCandidates) {
         selectAndRenderLyrics(state.lyrics.rawCandidates, state.currentSong);
       } else if (state.lyrics.status === "synced") {
@@ -7872,7 +8357,10 @@ async function playSongAtIndex(index) {
   recordPlayHistory(song);
 
   resetLyricsState(song);
-  if (ENABLE_LYRICS && state.npMode === "lyrics") {
+  const lyricsVisibleRightNow =
+    state.npMode === "lyrics" ||
+    (isDesktopViewport() && !state.isNowPlayingOpen && state.rightPanelTab === "lyrics");
+  if (ENABLE_LYRICS && lyricsVisibleRightNow) {
     fetchLyricsForSong(song);
   }
 
@@ -8376,6 +8864,7 @@ function syncPlaybackVisualState() {
   if (typeof document === "undefined" || !document.body) return;
   const hasSong = Boolean(state.currentSong);
   const bgActive = hasSong && (state.isPlaying || state.playButtonState === "buffering");
+  document.body.classList.toggle("is-song-loaded", hasSong);
   document.body.classList.toggle("is-audio-playing", Boolean(hasSong && state.isPlaying));
   document.body.classList.toggle("is-bg-active", bgActive);
   document.body.classList.toggle("is-np-open", Boolean(state.isNowPlayingOpen));
@@ -8531,6 +9020,14 @@ function updateNowPlayingUI(song) {
   dom.miniTitle.textContent = song.title;
   dom.miniArtist.textContent = song.artist;
 
+  if (dom.dpCoverImg && dom.dpCoverWrap) {
+    bindCoverElement(dom.dpCoverImg, dom.dpCoverWrap, song, { size: 300 });
+  }
+  if (dom.dpTitle) dom.dpTitle.textContent = song.title;
+  if (dom.dpArtist) dom.dpArtist.textContent = song.artist;
+  if (dom.rpTitle) dom.rpTitle.textContent = song.title;
+  if (dom.rpArtist) dom.rpArtist.textContent = song.artist;
+
   const bgCoverSize = isLowEndDevice() ? 300 : 600;
   const bgCover = getPrimaryCoverUrl(song, bgCoverSize);
   const primaryCover = getPrimaryCoverUrl(song, 600);
@@ -8555,12 +9052,21 @@ function updateNowPlayingUI(song) {
   const saved = isFavorited(song.id);
   dom.npFavBtn.classList.toggle("is-favorited", saved);
   dom.npFavBtn.setAttribute("aria-pressed", String(saved));
+  dom.dpFavBtn?.classList.toggle("is-favorited", saved);
+  dom.dpFavBtn?.setAttribute("aria-pressed", String(saved));
 
   dom.miniProgressFill.style.width = "0%";
   dom.npSeekFill.style.width = "0%";
   dom.npSeekBar.setAttribute("aria-valuenow", "0");
   dom.npCurrentTime.textContent = "0:00";
   dom.npTotalTime.textContent = "0:00";
+  if (dom.dpSeekFill) dom.dpSeekFill.style.width = "0%";
+  dom.dpSeekBar?.setAttribute("aria-valuenow", "0");
+  if (dom.dpCurrentTime) dom.dpCurrentTime.textContent = "0:00";
+  if (dom.dpTotalTime) dom.dpTotalTime.textContent = "0:00";
+
+  renderDesktopQueue();
+  syncRightPanelView();
 }
 
 function highlightPlayingCards(songId) {
@@ -8575,6 +9081,7 @@ function openNowPlaying() {
   dom.nowPlayingScreen.classList.add("is-open");
   dom.nowPlayingScreen.setAttribute("aria-hidden", "false");
   syncPlaybackVisualState();
+  setNowPlayingMode(state.npMode, { persist: false });
   try {
     window.history.pushState(
       { swaraDepth: state.screenStack.length, swaraNowPlaying: true },
@@ -8595,6 +9102,7 @@ function closeNowPlaying({ fromPopState = false, silentHistory = false } = {}) {
   dom.nowPlayingScreen.classList.remove("is-open");
   dom.nowPlayingScreen.setAttribute("aria-hidden", "true");
   syncPlaybackVisualState();
+  syncRightPanelView();
 }
 
 function togglePlayPause() {
@@ -8685,6 +9193,10 @@ function setPlayButtonState(mode) {
   dom.npPlayBtn.setAttribute("aria-label", label);
   dom.miniPlayBtn.innerHTML = markup;
   dom.miniPlayBtn.setAttribute("aria-label", label);
+  if (dom.dpPlayBtn) {
+    dom.dpPlayBtn.innerHTML = markup;
+    dom.dpPlayBtn.setAttribute("aria-label", label);
+  }
   syncPlaybackVisualState();
 }
 
@@ -8706,15 +9218,21 @@ function updateProgress() {
     dom.miniProgressFill.style.width = `${pct}%`;
     dom.npSeekFill.style.width = `${pct}%`;
     dom.npSeekBar.setAttribute("aria-valuenow", String(Math.round(pct)));
+    if (dom.dpSeekFill) dom.dpSeekFill.style.width = `${pct}%`;
+    dom.dpSeekBar?.setAttribute("aria-valuenow", String(Math.round(pct)));
   }
-  dom.npCurrentTime.textContent = formatTime(current);
-  dom.npTotalTime.textContent = formatTime(duration);
+  const curStr = formatTime(current);
+  const totStr = formatTime(duration);
+  dom.npCurrentTime.textContent = curStr;
+  dom.npTotalTime.textContent = totStr;
+  if (dom.dpCurrentTime) dom.dpCurrentTime.textContent = curStr;
+  if (dom.dpTotalTime) dom.dpTotalTime.textContent = totStr;
 }
 
-function handleSeekClick(event) {
+function handleSeekClick(event, barEl = dom.npSeekBar) {
   const { duration } = getActivePlaybackTimes();
-  if (duration <= 0) return;
-  const rect = dom.npSeekBar.getBoundingClientRect();
+  if (duration <= 0 || !barEl) return;
+  const rect = barEl.getBoundingClientRect();
   const ratio = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));
   seekActivePlayer(duration * ratio);
 }

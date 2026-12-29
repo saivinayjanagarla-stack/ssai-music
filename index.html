@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#020202" />
   <meta name="application-name" content="SSAI Music" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -41,7 +41,9 @@
       <div id="np-bg-b" class="app-bg-layer"></div>
     </div>
     <div class="app-bg-gradient"></div>
-    <div class="app-bg-glow"></div>
+    <div class="ambient-glow ambient-glow-warm"></div>
+    <div class="ambient-glow ambient-glow-cool"></div>
+    <div class="app-bg-grain"></div>
   </div>
   <!-- Full-Screen Splash Intro (once per session, tap anywhere to skip) -->
   <div id="splash-screen" class="splash-screen" role="dialog" aria-label="SSAI Music intro">
@@ -79,6 +81,128 @@
 
   <div class="desktop-stage">
     <div class="app-frame" id="app-frame">
+      <!-- Desktop Top Bar (1024px+) -->
+      <header id="desktop-topbar" class="desktop-topbar glass" aria-label="Desktop navigation">
+        <div class="topbar-left">
+          <button
+            id="desktop-logo-btn"
+            type="button"
+            class="logo-home-btn"
+            aria-label="SSAI Music home"
+          >
+            <img
+              class="header-logo-img"
+              src="assets/ssai-logo-symbol.png"
+              alt="SSAI Music"
+            />
+          </button>
+
+          <button id="desktop-home-btn" type="button" class="glass-icon-btn" aria-label="Home" title="Home">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1v-9.5Z" />
+            </svg>
+          </button>
+
+          <div class="topbar-history-arrows">
+            <button id="desktop-back-btn" type="button" class="glass-icon-btn" aria-label="Back" title="Back" disabled>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                <path d="m15 18-6-6 6-6" />
+              </svg>
+            </button>
+            <button id="desktop-forward-btn" type="button" class="glass-icon-btn" aria-label="Forward" title="Forward" disabled>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                <path d="m9 18 6-6-6-6" />
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="topbar-center">
+          <form id="desktop-search-form" class="search-pill-form desktop-search-form" autocomplete="off">
+            <label for="desktop-search-input" class="sr-only">Search songs and artists</label>
+            <span class="search-glyph" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="11" cy="11" r="7" />
+                <path d="m20 20-3.5-3.5" />
+              </svg>
+            </span>
+            <input
+              id="desktop-search-input"
+              type="search"
+              placeholder="What do you want to listen to?"
+            />
+            <button id="desktop-clear-search-btn" type="button" class="clear-input-btn" aria-label="Clear search" hidden>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M18 6 6 18M6 6l12 12" />
+              </svg>
+            </button>
+            <button type="submit" class="accent-pill-btn">Search</button>
+          </form>
+          <div id="desktop-search-suggestions" class="search-suggestions desktop-search-suggestions" role="listbox" hidden></div>
+        </div>
+
+        <div class="topbar-right">
+          <button id="desktop-profile-btn" type="button" class="glass-icon-btn" aria-label="Profile" title="Profile">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="8" r="4" />
+              <path d="M4 20c0-3.87 3.58-6 8-6s8 2.13 8 6" />
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <!-- Desktop Sidebar (1024px+) -->
+      <aside id="desktop-sidebar" class="desktop-sidebar glass" aria-label="Library sidebar">
+        <nav class="sidebar-nav" aria-label="Sidebar navigation">
+          <button type="button" class="sidebar-nav-item is-active" data-nav="home" aria-current="page">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1v-9.5Z" />
+            </svg>
+            <span>Home</span>
+          </button>
+          <button type="button" class="sidebar-nav-item" data-nav="search">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="11" cy="11" r="7" />
+              <path d="m20 20-3.5-3.5" />
+            </svg>
+            <span>Search</span>
+          </button>
+          <button type="button" class="sidebar-nav-item" data-nav="artists">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+              <circle cx="9" cy="7" r="4" />
+              <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+              <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+            </svg>
+            <span>Artists</span>
+          </button>
+          <button type="button" class="sidebar-nav-item" data-nav="library">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z" />
+            </svg>
+            <span>Library</span>
+          </button>
+          <button type="button" class="sidebar-nav-item" data-nav="profile">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="8" r="4" />
+              <path d="M4 20c0-3.87 3.58-6 8-6s8 2.13 8 6" />
+            </svg>
+            <span>Profile</span>
+          </button>
+        </nav>
+
+        <div class="sidebar-extra">
+          <div class="sidebar-section">
+            <span class="sidebar-section-label">Moods &amp; Mixes</span>
+            <div id="sidebar-moods-list" class="sidebar-moods-list"></div>
+          </div>
+          <div class="sidebar-section">
+            <span class="sidebar-section-label">Followed Artists</span>
+            <div id="sidebar-artists-list" class="sidebar-artists-list"></div>
+          </div>
+        </div>
+      </aside>
+
       <!-- Sticky Top Greeting & Language Chips -->
       <header class="app-header">
         <div class="header-top">
@@ -131,6 +255,11 @@
 
       <!-- Main Scrollable Viewport -->
       <main class="main-scroll" id="main-scroll">
+        <!-- Desktop Main Panel Language Chips (1024px+) -->
+        <nav class="chips-nav desktop-chips-nav" id="desktop-chips-nav" aria-label="Language filter">
+          <div class="chips-scroll" id="desktop-language-chips" role="tablist"></div>
+        </nav>
+
         <!-- Pull-to-Refresh Indicator -->
         <div class="ptr-slot" aria-hidden="true">
           <div id="ptr-indicator" class="ptr-indicator" hidden>
@@ -513,20 +642,22 @@
             <div id="album-cover-wrap" class="album-hero-cover">
               <img id="album-cover-img" src="" alt="" loading="lazy" />
             </div>
-            <h2 id="album-page-title" class="detail-hero-title">Album</h2>
-            <button id="album-artist-btn" type="button" class="hero-artist-link">Artist</button>
-            <p id="album-page-meta" class="muted-copy">Loading album...</p>
+            <div class="album-hero-info">
+              <h2 id="album-page-title" class="detail-hero-title">Album</h2>
+              <button id="album-artist-btn" type="button" class="hero-artist-link">Artist</button>
+              <p id="album-page-meta" class="muted-copy">Loading album...</p>
 
-            <div class="detail-action-row album-actions-center">
-              <button id="album-play-btn" type="button" class="accent-pill-btn detail-primary-btn">
-                Play
-              </button>
-              <button id="album-shuffle-btn" type="button" class="outline-pill-btn">
-                Shuffle
-              </button>
-              <button id="album-save-btn" type="button" class="outline-pill-btn">
-                Save album
-              </button>
+              <div class="detail-action-row album-actions-center">
+                <button id="album-play-btn" type="button" class="accent-pill-btn detail-primary-btn">
+                  Play
+                </button>
+                <button id="album-shuffle-btn" type="button" class="outline-pill-btn">
+                  Shuffle
+                </button>
+                <button id="album-save-btn" type="button" class="outline-pill-btn">
+                  Save album
+                </button>
+              </div>
             </div>
           </div>
 
@@ -873,6 +1004,23 @@
           ></a>
         </div>
 
+        <!-- Desktop Docked Right-Panel Track Info & Lyrics/Queue Tabs -->
+        <div id="rp-track-block" class="rp-track-block">
+          <div class="rp-track-meta">
+            <h3 id="rp-title" class="rp-title">Select a song</h3>
+            <button id="rp-artist" type="button" class="np-artist np-link-btn rp-artist">Artist</button>
+          </div>
+          <div class="rp-tabs" role="tablist" aria-label="Right panel view">
+            <button id="rp-tab-lyrics" type="button" class="rp-tab-btn is-active" data-rp-tab="lyrics" role="tab" aria-selected="true">Lyrics</button>
+            <button id="rp-tab-queue" type="button" class="rp-tab-btn" data-rp-tab="queue" role="tab" aria-selected="false">Queue</button>
+          </div>
+        </div>
+
+        <!-- Desktop Right-Panel Queue View -->
+        <div id="desktop-queue-panel" class="desktop-queue-panel" hidden>
+          <div id="desktop-queue-list" class="desktop-queue-list"></div>
+        </div>
+
         <!-- Track Info & Controls -->
         <div class="np-footer">
           <div class="np-track-row">
@@ -951,6 +1099,82 @@
           </div>
         </div>
       </section>
+
+      <!-- Desktop Persistent Bottom Player Bar (1024px+) -->
+      <footer id="desktop-playerbar" class="desktop-playerbar glass" aria-label="Desktop playback controls">
+        <div class="dp-left">
+          <div id="dp-cover-wrap" class="dp-cover-wrap">
+            <img id="dp-cover-img" class="dp-cover-img" src="" alt="" loading="lazy" />
+          </div>
+          <div class="dp-track-meta">
+            <strong id="dp-title" class="dp-title">Select a song</strong>
+            <button id="dp-artist" type="button" class="dp-artist">SSAI Music</button>
+          </div>
+          <button id="dp-fav-btn" type="button" class="list-fav-btn" aria-label="Save to favorites" aria-pressed="false">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z" />
+            </svg>
+          </button>
+        </div>
+
+        <div class="dp-center">
+          <div class="dp-transport">
+            <button id="dp-prev-btn" type="button" class="dp-ctrl-btn" aria-label="Previous song (P)">
+              <svg viewBox="0 0 24 24" fill="currentColor">
+                <path d="M6 6h2v12H6zm3.5 6 8.5 6V6z" />
+              </svg>
+            </button>
+            <button id="dp-play-btn" type="button" class="dp-play-btn" aria-label="Play / Pause (Space)">
+              <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M8.5 5.5v13l10.5-6.5L8.5 5.5z" />
+              </svg>
+            </button>
+            <button id="dp-next-btn" type="button" class="dp-ctrl-btn" aria-label="Next song (N)">
+              <svg viewBox="0 0 24 24" fill="currentColor">
+                <path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z" />
+              </svg>
+            </button>
+          </div>
+          <div class="dp-seek-row">
+            <span id="dp-current-time" class="dp-time">0:00</span>
+            <div id="dp-seek-bar" class="np-seek-bar dp-seek-bar" role="slider" aria-label="Seek audio" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" tabindex="0">
+              <div id="dp-seek-fill" class="np-seek-fill">
+                <span class="np-seek-thumb"></span>
+              </div>
+            </div>
+            <span id="dp-total-time" class="dp-time">0:00</span>
+          </div>
+        </div>
+
+        <div class="dp-right">
+          <div class="dp-volume-wrap" title="Volume">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+              <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+              <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+            </svg>
+            <input id="dp-volume-slider" class="dp-volume-slider" type="range" min="0" max="100" value="100" aria-label="Volume" />
+          </div>
+          <button id="dp-queue-btn" type="button" class="glass-icon-btn" aria-label="Show queue" title="Queue">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <line x1="8" y1="6" x2="21" y2="6" />
+              <line x1="8" y1="12" x2="21" y2="12" />
+              <line x1="8" y1="18" x2="21" y2="18" />
+              <circle cx="4" cy="6" r="1" />
+              <circle cx="4" cy="12" r="1" />
+              <circle cx="4" cy="18" r="1" />
+            </svg>
+          </button>
+          <button id="dp-expand-btn" type="button" class="glass-icon-btn" aria-label="Expand Now Playing" title="Expand Now Playing">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polyline points="15 3 21 3 21 9" />
+              <polyline points="9 21 3 21 3 15" />
+              <line x1="21" y1="3" x2="14" y2="10" />
+              <line x1="3" y1="21" x2="10" y2="14" />
+            </svg>
+          </button>
+        </div>
+      </footer>
     </div>
   </div>
 
