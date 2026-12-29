@@ -510,10 +510,10 @@
 
             <div id="profile-languages-card" class="glass-card settings-card">
               <h3>My languages</h3>
-              <p class="muted-copy">Pick the languages shown across your Home feed.</p>
+              <p class="muted-copy">Tap to select. Only these languages appear on Home.</p>
               <div id="profile-lang-chips" class="chips-scroll profile-lang-chips" role="group" aria-label="Preferred languages"></div>
               <p id="profile-lang-warning" class="yt-auth-status is-error" role="status" hidden>
-                Keep at least one language
+                Choose at least one language
               </p>
             </div>
 
@@ -1199,10 +1199,13 @@
       <h2 id="lang-modal-title" class="lang-modal-title">Choose your languages</h2>
       <p class="muted-copy">Select the music languages you want to explore on Home. You can update this anytime in Profile.</p>
       <div id="onboarding-lang-chips" class="chips-scroll profile-lang-chips onboarding-lang-chips" role="group" aria-label="Choose your languages"></div>
-      <p id="onboarding-lang-warning" class="yt-auth-status is-error" role="status" hidden>
-        Keep at least one language
+      <p id="onboarding-lang-summary" class="lang-selection-summary" aria-live="polite">
+        Nothing selected yet
       </p>
-      <button id="onboarding-continue-btn" type="button" class="accent-pill-btn lang-continue-btn">
+      <p id="onboarding-lang-warning" class="yt-auth-status is-error" role="status" hidden>
+        Choose at least one language
+      </p>
+      <button id="onboarding-continue-btn" type="button" class="accent-pill-btn lang-continue-btn" disabled>
         Continue
       </button>
     </div>

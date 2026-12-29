@@ -1678,6 +1678,66 @@ html.splash-done .splash-screen {
   flex-wrap: wrap;
 }
 
+.lang-picker-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: transform 220ms cubic-bezier(0.2, 0.9, 0.3, 1.2), background 180ms ease, border-color 180ms ease, color 180ms ease;
+}
+
+.lang-chip-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+.lang-chip-check svg {
+  width: 14px;
+  height: 14px;
+  display: block;
+}
+
+.lang-picker-chip.is-active .lang-chip-check {
+  animation: langChipCheckPop 260ms cubic-bezier(0.2, 0.9, 0.3, 1.25) both;
+}
+
+.lang-picker-chip.is-just-toggled {
+  animation: langChipPop 260ms cubic-bezier(0.2, 0.9, 0.3, 1.25);
+}
+
+@keyframes langChipPop {
+  0% {
+    transform: scale(0.92);
+  }
+  55% {
+    transform: scale(1.07);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes langChipCheckPop {
+  0% {
+    opacity: 0;
+    transform: scale(0.45);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.lang-selection-summary {
+  margin: 0;
+  min-height: 1.3em;
+  font-size: 0.84rem;
+  color: var(--text-muted);
+}
+
 .lang-modal-backdrop {
   position: fixed;
   inset: 0;
@@ -1721,6 +1781,13 @@ html.splash-done .splash-screen {
   font-size: 0.9rem;
 }
 
+.lang-continue-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+  pointer-events: none;
+  box-shadow: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .search-pill-form:focus-within {
     transform: none;
@@ -1729,7 +1796,9 @@ html.splash-done .splash-screen {
   .clear-input-btn,
   .suggestion-item,
   .search-suggestions,
-  .track-row.is-search-stagger {
+  .track-row.is-search-stagger,
+  .lang-picker-chip.is-active .lang-chip-check,
+  .lang-picker-chip.is-just-toggled {
     animation: none;
     transform: none;
   }

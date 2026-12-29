@@ -94,6 +94,7 @@ const NP_MODE_KEY = "swara_np_mode_v1";
 const HISTORY_KEY = "swara_history_v3";
 const RECENTLY_PLAYED_KEY = "ssai-recent";
 const PREFERRED_LANGUAGES_KEY = "ssai-languages";
+const LANG_CONFIRMED_KEY = "ssai-languages-confirmed";
 const HOME_LANG_CHIP_SESSION_KEY = "ssai_home_lang_chip_v1";
 const FAVORITES_KEY = "swara_favorites_v3";
 const SAVED_ALBUMS_KEY = "swara_saved_albums_v1";
@@ -162,20 +163,45 @@ let jsonpSeq = 0;
 
 function loadPreferredLanguagesState() {
   try {
+    const confirmed = localStorage.getItem(LANG_CONFIRMED_KEY) === "1";
     const raw = localStorage.getItem(PREFERRED_LANGUAGES_KEY);
     if (raw === null) {
-      return { needsOnboarding: true, languages: [...STARTER_LANGUAGES] };
+      return {
+        needsOnboarding: true,
+        onboardingLanguages: [],
+        languages: [...STARTER_LANGUAGES],
+      };
     }
     const parsed = JSON.parse(raw);
     const valid = Array.isArray(parsed)
-      ? parsed.filter((l) => ALLOWED_LANGUAGES.has(l))
+      ? [...new Set(parsed.filter((l) => ALLOWED_LANGUAGES.has(l)))]
       : [];
     if (valid.length === 0) {
-      return { needsOnboarding: true, languages: [...STARTER_LANGUAGES] };
+      return {
+        needsOnboarding: true,
+        onboardingLanguages: [],
+        languages: [...STARTER_LANGUAGES],
+      };
     }
-    return { needsOnboarding: false, languages: [...new Set(valid)] };
+    // Existing users who had all 4 saved by default: show first-time picker once more starting empty
+    if (!confirmed && valid.length === STARTER_LANGUAGES.length) {
+      return {
+        needsOnboarding: true,
+        onboardingLanguages: [],
+        languages: [...STARTER_LANGUAGES],
+      };
+    }
+    return {
+      needsOnboarding: false,
+      onboardingLanguages: [...valid],
+      languages: valid,
+    };
   } catch {
-    return { needsOnboarding: true, languages: [...STARTER_LANGUAGES] };
+    return {
+      needsOnboarding: true,
+      onboardingLanguages: [],
+      languages: [...STARTER_LANGUAGES],
+    };
   }
 }
 
@@ -196,6 +222,8 @@ const state = {
   activeNav: "home", // "home" | "search" | "library" | "profile"
   libraryTab: "songs", // "songs" | "albums" | "artists"
   preferredLanguages: initialLangState.languages,
+  onboardingLanguages: initialLangState.onboardingLanguages,
+  profileLangDraft: [...initialLangState.languages],
   needsLangOnboarding: initialLangState.needsOnboarding,
   selectedLanguage: loadSessionHomeLanguage(initialLangState.languages),
   history: loadJsonArray(HISTORY_KEY),
@@ -404,6 +432,7 @@ const dom = {
   profileLangWarning: document.getElementById("profile-lang-warning"),
   langOnboardingModal: document.getElementById("lang-onboarding-modal"),
   onboardingLangChips: document.getElementById("onboarding-lang-chips"),
+  onboardingLangSummary: document.getElementById("onboarding-lang-summary"),
   onboardingLangWarning: document.getElementById("onboarding-lang-warning"),
   onboardingContinueBtn: document.getElementById("onboarding-continue-btn"),
   clearRecentBtn: document.getElementById("clear-recent-btn"),
@@ -926,7 +955,15 @@ function bindEvents() {
 
   // Profile actions
   dom.onboardingContinueBtn?.addEventListener("click", () => {
+    if (!state.onboardingLanguages || state.onboardingLanguages.length === 0) return;
+    state.preferredLanguages = [...state.onboardingLanguages];
+    state.profileLangDraft = [...state.preferredLanguages];
     saveJson(PREFERRED_LANGUAGES_KEY, state.preferredLanguages);
+    try {
+      localStorage.setItem(LANG_CONFIRMED_KEY, "1");
+    } catch {
+      // Ignore
+    }
     state.needsLangOnboarding = false;
     if (dom.langOnboardingModal) dom.langOnboardingModal.hidden = true;
     syncArtistsDefaultLangFromPreferred();
@@ -2319,9 +2356,19 @@ function getActiveHomeAllowedLanguages(chipLang = state.selectedLanguage) {
   return state.preferredLanguages.length > 0 ? [...state.preferredLanguages] : [...STARTER_LANGUAGES];
 }
 
+function filterByLanguages(songs, selectedLanguages = getActiveHomeAllowedLanguages()) {
+  const list =
+    Array.isArray(selectedLanguages) && selectedLanguages.length > 0
+      ? selectedLanguages
+      : getActiveHomeAllowedLanguages();
+  const allowedSet = new Set(list.filter((l) => ALLOWED_LANGUAGES.has(l)));
+  return (songs || []).filter(
+    (s) => s && s.language && ALLOWED_LANGUAGES.has(s.language) && allowedSet.has(s.language)
+  );
+}
+
 function filterSongsForHome(songs, chipLang = state.selectedLanguage) {
-  const allowed = new Set(getActiveHomeAllowedLanguages(chipLang));
-  return (songs || []).filter((s) => s && s.language && allowed.has(s.language));
+  return filterByLanguages(songs, getActiveHomeAllowedLanguages(chipLang));
 }
 
 function syncArtistsDefaultLangFromPreferred() {
@@ -2333,46 +2380,104 @@ function syncArtistsDefaultLangFromPreferred() {
   state.artistsTab.usePreferredDefault = true;
 }
 
+function updateOnboardingPickerControls() {
+  const count = state.onboardingLanguages.length;
+  if (dom.onboardingLangSummary) {
+    dom.onboardingLangSummary.textContent =
+      count > 0
+        ? `Selected: ${state.onboardingLanguages.join(", ")}`
+        : "Nothing selected yet";
+  }
+  if (dom.onboardingContinueBtn) {
+    dom.onboardingContinueBtn.disabled = count === 0;
+  }
+  if (dom.onboardingLangWarning) {
+    dom.onboardingLangWarning.hidden = true;
+  }
+}
+
 function showLangOnboardingIfNeeded() {
   if (!state.needsLangOnboarding || !dom.langOnboardingModal) return;
   renderAllLanguagePickers();
+  updateOnboardingPickerControls();
   dom.langOnboardingModal.hidden = false;
 }
 
-function showLangMinWarning(warningEl) {
-  if (!warningEl) return;
-  warningEl.hidden = false;
-  clearTimeout(warningEl._hideTimer);
-  warningEl._hideTimer = setTimeout(() => {
-    warningEl.hidden = true;
-  }, 2400);
+function createCheckmarkIconSpan() {
+  const span = document.createElement("span");
+  span.className = "lang-chip-check";
+  span.setAttribute("aria-hidden", "true");
+  span.innerHTML =
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="3.2 8.5 6.6 11.8 12.8 4.4"/></svg>';
+  return span;
 }
 
-function renderMultiLanguagePickerInto(containerEl, warningEl, { refreshOnChange = true } = {}) {
+function renderMultiLanguagePickerInto(containerEl, warningEl, { mode = "profile" } = {}) {
   if (!containerEl) return;
+  const justToggledLang = containerEl.dataset.justToggledLang || "";
+  if (justToggledLang) delete containerEl.dataset.justToggledLang;
+
+  const selectedList =
+    mode === "onboarding" ? state.onboardingLanguages : state.profileLangDraft;
+
   containerEl.innerHTML = "";
   STARTER_LANGUAGES.forEach((lang) => {
-    const active = state.preferredLanguages.includes(lang);
+    const active = selectedList.includes(lang);
     const btn = document.createElement("button");
     btn.type = "button";
-    btn.className = `lang-chip${active ? " is-active" : ""}`;
+    btn.className = `lang-chip lang-picker-chip${active ? " is-active" : ""}${justToggledLang === lang ? " is-just-toggled" : ""}`;
     btn.setAttribute("aria-pressed", String(active));
-    btn.textContent = lang;
+
+    if (active) {
+      btn.appendChild(createCheckmarkIconSpan());
+    }
+    const label = document.createElement("span");
+    label.textContent = lang;
+    btn.appendChild(label);
+
     btn.addEventListener("click", () => {
-      const isSelected = state.preferredLanguages.includes(lang);
-      if (isSelected && state.preferredLanguages.length <= 1) {
-        showLangMinWarning(warningEl);
+      containerEl.dataset.justToggledLang = lang;
+      if (mode === "onboarding") {
+        const isSel = state.onboardingLanguages.includes(lang);
+        if (isSel) {
+          state.onboardingLanguages = state.onboardingLanguages.filter((l) => l !== lang);
+        } else {
+          state.onboardingLanguages = STARTER_LANGUAGES.filter(
+            (l) => l === lang || state.onboardingLanguages.includes(l)
+          );
+        }
+        renderMultiLanguagePickerInto(containerEl, warningEl, { mode: "onboarding" });
+        updateOnboardingPickerControls();
         return;
       }
-      if (warningEl) warningEl.hidden = true;
-      if (isSelected) {
-        state.preferredLanguages = state.preferredLanguages.filter((l) => l !== lang);
+
+      // Profile mode: allow deselecting down to empty; keep previous active selection until >= 1 picked
+      const isSel = state.profileLangDraft.includes(lang);
+      if (isSel) {
+        state.profileLangDraft = state.profileLangDraft.filter((l) => l !== lang);
       } else {
-        state.preferredLanguages = STARTER_LANGUAGES.filter(
-          (l) => l === lang || state.preferredLanguages.includes(l)
+        state.profileLangDraft = STARTER_LANGUAGES.filter(
+          (l) => l === lang || state.profileLangDraft.includes(l)
         );
       }
+
+      if (state.profileLangDraft.length === 0) {
+        if (warningEl) {
+          warningEl.textContent = "Choose at least one language";
+          warningEl.hidden = false;
+        }
+        renderMultiLanguagePickerInto(containerEl, warningEl, { mode: "profile" });
+        return;
+      }
+
+      if (warningEl) warningEl.hidden = true;
+      state.preferredLanguages = [...state.profileLangDraft];
       saveJson(PREFERRED_LANGUAGES_KEY, state.preferredLanguages);
+      try {
+        localStorage.setItem(LANG_CONFIRMED_KEY, "1");
+      } catch {
+        // Ignore
+      }
 
       if (
         state.selectedLanguage !== "All" &&
@@ -2387,14 +2492,12 @@ function renderMultiLanguagePickerInto(containerEl, warningEl, { refreshOnChange
       }
 
       renderLanguageChips();
-      renderAllLanguagePickers();
-      if (refreshOnChange) {
-        clearStorageByPrefix(HOME_SNAPSHOT_PREFIX);
-        if (state.activeNav === "home" && !isDesktopViewport()) {
-          triggerRefreshWithPtrAnimation("home");
-        } else {
-          renderHomeScreen({ forceRefresh: true });
-        }
+      renderMultiLanguagePickerInto(containerEl, warningEl, { mode: "profile" });
+      clearStorageByPrefix(HOME_SNAPSHOT_PREFIX);
+      if (state.activeNav === "home" && !isDesktopViewport()) {
+        triggerRefreshWithPtrAnimation("home");
+      } else {
+        renderHomeScreen({ forceRefresh: true });
       }
     });
     containerEl.appendChild(btn);
@@ -2403,11 +2506,12 @@ function renderMultiLanguagePickerInto(containerEl, warningEl, { refreshOnChange
 
 function renderAllLanguagePickers() {
   renderMultiLanguagePickerInto(dom.profileLangChips, dom.profileLangWarning, {
-    refreshOnChange: true,
+    mode: "profile",
   });
   renderMultiLanguagePickerInto(dom.onboardingLangChips, dom.onboardingLangWarning, {
-    refreshOnChange: false,
+    mode: "onboarding",
   });
+  updateOnboardingPickerControls();
 }
 
 function renderLanguageChips() {
@@ -2867,7 +2971,7 @@ async function searchItunes(
           trackViewUrl: track.trackViewUrl || "",
           durationMs: Number(track.trackTimeMillis) || 0,
           genre: track.primaryGenreName || "",
-          language: mappedLang || (country === "US" ? "English" : "Telugu"),
+          language: mappedLang || "",
           source: "itunes",
         });
       });
@@ -2894,7 +2998,7 @@ async function searchItunes(
 /* ---------- Listening History & Taste Ranking ---------- */
 
 function recordPlayHistory(song) {
-  const validLang = ALLOWED_LANGUAGES.has(song.language) ? song.language : "Telugu";
+  const validLang = ALLOWED_LANGUAGES.has(song.language) ? song.language : "";
   const entry = {
     id: song.id,
     artistId: song.artistId || "",
@@ -4117,6 +4221,7 @@ function renderMoodCardsRowInto(section, recipes, lang, songsMap = {}) {
   if (!row) return;
   row.innerHTML = "";
 
+  const allowedLangs = getActiveHomeAllowedLanguages(lang);
   const usedCoverUrls = getUsedMoodCoverUrlsOnScreen(section);
   const fragment = document.createDocumentFragment();
   recipes.forEach((recipe) => {
@@ -4125,9 +4230,11 @@ function renderMoodCardsRowInto(section, recipes, lang, songsMap = {}) {
     card.className = "mood-card";
     card.dataset.moodId = recipe.id;
 
-    const orderedSongs = songsMap[recipe.id]
-      ? seededShuffleByKey(songsMap[recipe.id], `${recipe.id}:${recipe.title}:${lang}`)
-      : [];
+    const filteredSongs = filterByLanguages(songsMap[recipe.id] || [], allowedLangs);
+    const orderedSongs =
+      filteredSongs.length > 0
+        ? seededShuffleByKey(filteredSongs, `${recipe.id}:${recipe.title}:${lang}`)
+        : [];
     const coverUrl = selectPlaylistSingleCover(recipe, orderedSongs, lang, usedCoverUrls, 300);
     if (coverUrl) {
       usedCoverUrls.add(normalizeCoverKey(coverUrl));
@@ -4251,24 +4358,55 @@ function getCountryForLanguage(lang) {
   return lang === "English" ? "US" : "IN";
 }
 
-function guessArtistLanguage(artist) {
+function getArtistLanguages(artist) {
+  const target = (artist || "").trim().toLowerCase();
+  if (!target) return [];
+  const langs = new Set();
+
   if (Array.isArray(window.SSAI_ARTISTS_CATALOG)) {
     const catalogHit = window.SSAI_ARTISTS_CATALOG.find(
-      (a) => a.name.toLowerCase() === (artist || "").toLowerCase()
+      (a) => a.name.toLowerCase() === target
     );
-    if (catalogHit?.language) return catalogHit.language;
-  }
-  for (const [lang, artists] of Object.entries(SEED_ARTISTS_BY_LANG)) {
-    if (artists.some((a) => a.toLowerCase() === (artist || "").toLowerCase())) {
-      return lang;
+    if (catalogHit) {
+      const list = Array.isArray(catalogHit.languages)
+        ? catalogHit.languages
+        : catalogHit.language
+          ? [catalogHit.language]
+          : [];
+      list.forEach((l) => {
+        if (ALLOWED_LANGUAGES.has(l)) langs.add(l);
+      });
     }
   }
-  const historyHit = state.history.find(
-    (h) =>
-      ALLOWED_LANGUAGES.has(h.language) &&
-      h.artist.toLowerCase().includes((artist || "").toLowerCase())
-  );
-  return historyHit ? historyHit.language : "Telugu";
+
+  for (const [lang, artists] of Object.entries(SEED_ARTISTS_BY_LANG)) {
+    if (
+      ALLOWED_LANGUAGES.has(lang) &&
+      artists.some((a) => a.toLowerCase() === target)
+    ) {
+      langs.add(lang);
+    }
+  }
+
+  if (langs.size === 0) {
+    const historyHit = state.history.find(
+      (h) =>
+        ALLOWED_LANGUAGES.has(h.language) &&
+        h.artist.toLowerCase().includes(target)
+    );
+    if (historyHit) langs.add(historyHit.language);
+  }
+
+  return [...langs];
+}
+
+function isArtistInSelectedLanguages(artistName, allowedSet) {
+  const langs = getArtistLanguages(artistName);
+  return langs.some((l) => allowedSet.has(l));
+}
+
+function guessArtistLanguage(artist) {
+  return getArtistLanguages(artist)[0] || "";
 }
 
 function createPlaceholderSection(
@@ -4332,14 +4470,25 @@ function createPlaceholderSection(
   return section;
 }
 
-function createArtistsDisplayRow(section, title, artistItems) {
+function createArtistsDisplayRow(section, title, artistItems, chipLang = state.selectedLanguage) {
   const h2 = section.querySelector(".section-head h2");
   if (h2 && title) h2.textContent = title;
   const row = section.querySelector(".horiz-row");
   if (!row) return;
   row.innerHTML = "";
 
-  if (!artistItems || artistItems.length === 0) {
+  const allowedSet = new Set(getActiveHomeAllowedLanguages(chipLang));
+  const filteredArtists = (artistItems || []).filter((rel) => {
+    if (!rel?.name) return false;
+    const explicitLangs = Array.isArray(rel.languages)
+      ? rel.languages
+      : rel.language
+        ? [rel.language]
+        : getArtistLanguages(rel.name);
+    return explicitLangs.some((l) => allowedSet.has(l));
+  });
+
+  if (filteredArtists.length === 0) {
     section.hidden = true;
     return;
   }
@@ -4347,7 +4496,7 @@ function createArtistsDisplayRow(section, title, artistItems) {
   section.hidden = false;
   section.dataset.hasRenderedContent = "1";
   const fragment = document.createDocumentFragment();
-  artistItems.forEach((rel) => {
+  filteredArtists.forEach((rel) => {
     const card = document.createElement("button");
     card.type = "button";
     card.className = "round-artist-card";
@@ -4393,10 +4542,11 @@ function buildHomeDescriptors(chipLang) {
       : allowedSet.has(taste.topLanguage)
         ? taste.topLanguage
         : allowedLangs[0];
-  const lastPlay = filterSongsForHome(state.history, chipLang)[0] || null;
-  const lastFav = filterSongsForHome(state.favorites, chipLang)[0] || null;
-  const moodHint = detectDominantMoodFromHistory();
-  const eraDecade = detectPreferredEraDecade();
+  const lastPlay = filterByLanguages(state.history, allowedLangs)[0] || null;
+  const lastFav = filterByLanguages(state.favorites, allowedLangs)[0] || null;
+  const hasSelectedHistory = filterByLanguages(state.history, allowedLangs).length > 0;
+  const moodHint = hasSelectedHistory ? detectDominantMoodFromHistory() : null;
+  const eraDecade = hasSelectedHistory ? detectPreferredEraDecade() : null;
   const titles = MOOD_ROW_TITLES[chipLang] || MOOD_ROW_TITLES.All;
 
   const descriptors = [];
@@ -4419,7 +4569,7 @@ function buildHomeDescriptors(chipLang) {
     });
   }
 
-  // 2. "Because you played <last song>"
+  // 2. "Because you played <last song>" (latest played song whose language is selected; skip if none)
   if (lastPlay) {
     descriptors.push({
       key: `played:${lastPlay.id}:${chipLang}`,
@@ -4440,23 +4590,24 @@ function buildHomeDescriptors(chipLang) {
         }
         const primaryArtist = cleanArtistForLyrics(lastPlay.artist) || lastPlay.artist;
         const artistTracks = await searchItunes(primaryArtist, {
-          country: getCountryForLanguage(lastPlay.language || guessArtistLanguage(primaryArtist)),
+          country: getCountryForLanguage(lastPlay.language || guessArtistLanguage(primaryArtist) || effectiveLang),
           filterLanguage: "All",
           limit: 15,
           timeoutMs: SEARCH_TIMEOUT_MS,
         }).catch(() => []);
-        const filtered = filterSongsForHome(
+        const filtered = filterByLanguages(
           interleaveSongs([collected, artistTracks]).filter((s) => s.id !== lastPlay.id),
-          chipLang
+          allowedLangs
         );
         return filterOutRecent20(filtered).slice(0, 15);
       },
     });
   }
 
-  // 3. "More like <top artist>" (Deezer related -> top 3 songs each, mixed ~20 tracks)
+  // 3. "More like <top artist>" (uses only artists in selected languages; skip if none)
   const seedTopArtist =
-    taste.topArtists.find((artistName) => allowedSet.has(guessArtistLanguage(artistName))) ||
+    taste.topArtists.find((artistName) => isArtistInSelectedLanguages(artistName, allowedSet)) ||
+    state.pickedArtists.find((artistName) => isArtistInSelectedLanguages(artistName, allowedSet)) ||
     (lastPlay && cleanArtistForLyrics(lastPlay.artist)) ||
     "";
   if (seedTopArtist) {
@@ -4473,18 +4624,22 @@ function buildHomeDescriptors(chipLang) {
         let relatedList = [];
         if (dzId) {
           const relRes = await deezerJsonpCached(`/artist/${dzId}/related`).catch(() => null);
-          relatedList = Array.isArray(relRes?.data) ? relRes.data.slice(0, 7) : [];
+          relatedList = Array.isArray(relRes?.data)
+            ? relRes.data.filter((rel) => isArtistInSelectedLanguages(rel.name, allowedSet)).slice(0, 7)
+            : [];
         }
         if (relatedList.length > 0) {
           const topLists = await Promise.all(
             relatedList.map(async (rel) => {
-              const relLang = guessArtistLanguage(rel.name);
-              const dzTop = await deezerJsonpCached(`/artist/${rel.id}/top?limit=3`)
-                .then((res) => (res?.data || []).slice(0, 3).map((t) => mapDeezerRawTrack(t, null, relLang)))
-                .catch(() => []);
+              const relLang = getArtistLanguages(rel.name).find((l) => allowedSet.has(l)) || "";
+              const dzTop = relLang
+                ? await deezerJsonpCached(`/artist/${rel.id}/top?limit=3`)
+                    .then((res) => (res?.data || []).slice(0, 3).map((t) => mapDeezerRawTrack(t, null, relLang)))
+                    .catch(() => [])
+                : [];
               if (dzTop.length > 0) return dzTop;
               return searchItunes(rel.name, {
-                country: getCountryForLanguage(relLang),
+                country: getCountryForLanguage(relLang || effectiveLang),
                 filterLanguage: "All",
                 limit: 3,
                 skipGenreFilter: true,
@@ -4493,17 +4648,17 @@ function buildHomeDescriptors(chipLang) {
             })
           );
           const mixed = filterOutRecent20(
-            filterSongsForHome(interleaveSongs(topLists), chipLang)
+            filterByLanguages(interleaveSongs(topLists), allowedLangs)
           ).slice(0, 20);
-          if (mixed.length > 0) return mixed;
+          if (mixed.length >= 5) return mixed;
         }
-        const fallback = await searchItunes(`${effectiveLang} hits`, {
-          country: getCountryForLanguage(effectiveLang),
-          filterLanguage: effectiveLang,
+        const artistItunes = await searchItunes(seedTopArtist, {
+          country: getCountryForLanguage(getArtistLanguages(seedTopArtist).find((l) => allowedSet.has(l)) || effectiveLang),
+          filterLanguage: "All",
           limit: 15,
           timeoutMs: SEARCH_TIMEOUT_MS,
         }).catch(() => []);
-        return filterOutRecent20(filterSongsForHome(fallback, chipLang)).slice(0, 15);
+        return filterOutRecent20(filterByLanguages(artistItunes, allowedLangs)).slice(0, 15);
       },
     });
   }
@@ -4512,7 +4667,7 @@ function buildHomeDescriptors(chipLang) {
   const ytLikedPool = Array.isArray(state.ytImported?.likedSongs)
     ? state.ytImported.likedSongs
     : [];
-  const ytRowSongs = filterSongsForHome(ytLikedPool, chipLang);
+  const ytRowSongs = filterByLanguages(ytLikedPool, allowedLangs);
   if (ytRowSongs.length > 0) {
     descriptors.push({
       key: `yt-likes:${chipLang}:${state.ytImported?.importedAt || 0}`,
@@ -4545,9 +4700,9 @@ function buildHomeDescriptors(chipLang) {
           limit: 15,
           timeoutMs: SEARCH_TIMEOUT_MS,
         }).catch(() => []);
-        const filtered = filterSongsForHome(
+        const filtered = filterByLanguages(
           interleaveSongs([collected, artistHits]).filter((s) => s.id !== ytSeed.id),
-          chipLang
+          allowedLangs
         );
         return filterOutRecent20(filtered).slice(0, 15);
       },
@@ -4567,7 +4722,7 @@ function buildHomeDescriptors(chipLang) {
             limit: 15,
             allowedLanguages: allowedLangs,
           });
-          return filterOutRecent20(filterSongsForHome(songs, chipLang)).slice(0, 15);
+          return filterOutRecent20(filterByLanguages(songs, allowedLangs)).slice(0, 15);
         },
       });
     }
@@ -4588,7 +4743,7 @@ function buildHomeDescriptors(chipLang) {
           timeoutMs: SEARCH_TIMEOUT_MS,
         }).catch(() => []);
         return filterOutRecent20(
-          filterSongsForHome(hits.filter((h) => h.id !== lastFav.id), chipLang)
+          filterByLanguages(hits.filter((h) => h.id !== lastFav.id), allowedLangs)
         ).slice(0, 15);
       },
     });
@@ -4614,7 +4769,7 @@ function buildHomeDescriptors(chipLang) {
           return yr >= eraDecade && yr <= eraEnd;
         });
         const chosen = yearMatched.length >= 3 ? yearMatched : res;
-        return filterOutRecent20(filterSongsForHome(chosen, chipLang)).slice(0, 15);
+        return filterOutRecent20(filterByLanguages(chosen, allowedLangs)).slice(0, 15);
       },
     });
   }
@@ -4642,7 +4797,7 @@ function buildHomeDescriptors(chipLang) {
               limit: 15,
               allowedLanguages: allowedLangs,
             }).catch(() => []);
-            return [recipe.id, songs];
+            return [recipe.id, filterByLanguages(songs, allowedLangs)];
           })
         );
         return Object.fromEntries(entries);
@@ -4668,7 +4823,7 @@ function buildHomeDescriptors(chipLang) {
           }).catch(() => [])
         )
       );
-      return filterSongsForHome(interleaveSongs(lists), chipLang).slice(0, 15);
+      return filterByLanguages(interleaveSongs(lists), allowedLangs).slice(0, 15);
     },
   });
 
@@ -4690,14 +4845,33 @@ function buildHomeDescriptors(chipLang) {
           }).catch(() => [])
         )
       );
-      return filterSongsForHome(interleaveSongs(lists), chipLang).slice(0, 15);
+      return filterByLanguages(interleaveSongs(lists), allowedLangs).slice(0, 15);
     },
   });
 
-  // 7. Artists row (Similar artists you may like / Featured Artists)
+  // 7. Extra discovery rows in selected languages to keep Home rich when personal rows are skipped
+  allowedLangs.slice(0, 2).forEach((lang) => {
+    descriptors.push({
+      key: `lang-picks:${lang}:${chipLang}`,
+      title: `Top ${lang} picks`,
+      kind: "lazy-songs",
+      onSeeAll: () => openCategorySheet("trending", lang),
+      loader: async () => {
+        const hits = await searchItunes(`${lang} superhits`, {
+          country: getCountryForLanguage(lang),
+          filterLanguage: lang,
+          limit: 15,
+          timeoutMs: SEARCH_TIMEOUT_MS,
+        }).catch(() => []);
+        return filterByLanguages(hits, [lang]).slice(0, 15);
+      },
+    });
+  });
+
+  // 8. Artists row (Similar artists / Top artists filtered to selected languages)
   descriptors.push({
     key: `artists-row:${seedTopArtist || "curated"}:${chipLang}:${allowedLangs.join("+")}`,
-    title: seedTopArtist ? "Similar artists you may like" : "Featured Artists",
+    title: seedTopArtist ? "Similar artists you may like" : "Top artists",
     kind: "lazy-artists",
     onSeeAll: () => switchNav("artists"),
     loader: async () => {
@@ -4709,16 +4883,16 @@ function buildHomeDescriptors(chipLang) {
         if (dzId) {
           const rel = await deezerJsonpCached(`/artist/${dzId}/related`).catch(() => null);
           const items = Array.isArray(rel?.data) ? rel.data.slice(0, 12) : [];
-          if (items.length > 0) {
-            return items
-              .filter((a) => allowedSet.has(guessArtistLanguage(a.name)))
-              .map((a) => ({
-                name: a.name,
-                deezerArtistId: String(a.id),
-                image: isValidArtistPhotoUrl(a.picture_big || a.picture_xl || a.picture_medium)
-                  ? a.picture_big || a.picture_xl || a.picture_medium
-                  : "",
-              }));
+          const matchedRel = items.filter((a) => isArtistInSelectedLanguages(a.name, allowedSet));
+          if (matchedRel.length > 0) {
+            return matchedRel.map((a) => ({
+              name: a.name,
+              language: getArtistLanguages(a.name).find((l) => allowedSet.has(l)) || "",
+              deezerArtistId: String(a.id),
+              image: isValidArtistPhotoUrl(a.picture_big || a.picture_xl || a.picture_medium)
+                ? a.picture_big || a.picture_xl || a.picture_medium
+                : "",
+            }));
           }
         }
       }
@@ -4732,6 +4906,8 @@ function buildHomeDescriptors(chipLang) {
           const cached = getCachedArtistMeta(a.name);
           return {
             name: a.name,
+            language: a.language,
+            languages: a.languages || [a.language],
             artistId: cached?.artistId || "",
             deezerArtistId: cached?.deezerArtistId || "",
             image: cached?.photo || "",
@@ -4799,20 +4975,49 @@ function getRowRenderSignature(kind, payload) {
   return "";
 }
 
-async function hydrateHomeDescriptor(desc, section, token, snapshotStore, chipLang) {
+const MIN_HOME_ROW_SONGS = 5;
+
+async function hydrateHomeDescriptor(
+  desc,
+  section,
+  token,
+  snapshotStore,
+  chipLang,
+  onHiddenCallback = null
+) {
   if (!desc.loader) return;
   try {
-    const payload = await desc.loader();
+    const rawPayload = await desc.loader();
     if (token !== state.homeRenderToken) return;
 
+    const allowedLangs = getActiveHomeAllowedLanguages(chipLang);
+    let payload = rawPayload;
+    if (desc.kind === "lazy-songs") {
+      payload = filterByLanguages(rawPayload || [], allowedLangs);
+    }
+
     const hadCached = section.dataset.hasRenderedContent === "1";
-    const isEmptyPayload =
+    const isTooSmallOrEmpty =
       desc.kind === "lazy-mood-cards"
         ? Object.values(payload || {}).every((arr) => !arr || arr.length === 0)
-        : !Array.isArray(payload) || payload.length === 0;
+        : desc.kind === "lazy-songs"
+          ? !Array.isArray(payload) || payload.length < MIN_HOME_ROW_SONGS
+          : !Array.isArray(payload) || payload.length === 0;
 
-    // Never wipe out an already-rendered cached row with an empty network fallback
-    if (hadCached && isEmptyPayload) return;
+    // Never wipe out an already-rendered cached row with an empty network fallback unless it violated language filter
+    if (hadCached && isTooSmallOrEmpty && (!Array.isArray(payload) || payload.length === 0)) return;
+
+    if (isTooSmallOrEmpty) {
+      updateSectionWithoutScrollJump(section, () => {
+        if (desc.kind === "lazy-songs") {
+          fillAlbumRowSection(section, [], { chipLang });
+        } else {
+          section.hidden = true;
+        }
+      });
+      if (typeof onHiddenCallback === "function") onHiddenCallback();
+      return;
+    }
 
     const nextSig = getRowRenderSignature(desc.kind, payload);
     if (hadCached && nextSig && section.dataset.renderSig === nextSig) {
@@ -4837,7 +5042,7 @@ async function hydrateHomeDescriptor(desc, section, token, snapshotStore, chipLa
 
     updateSectionWithoutScrollJump(section, () => {
       if (desc.kind === "lazy-songs") {
-        fillAlbumRowSection(section, payload || []);
+        fillAlbumRowSection(section, payload || [], { chipLang });
         snapshotStore.set(desc.key, {
           key: desc.key,
           title: desc.title,
@@ -4855,7 +5060,7 @@ async function hydrateHomeDescriptor(desc, section, token, snapshotStore, chipLa
           songsMap: payload || {},
         });
       } else if (desc.kind === "lazy-artists") {
-        createArtistsDisplayRow(section, desc.title, payload || []);
+        createArtistsDisplayRow(section, desc.title, payload || [], chipLang);
         snapshotStore.set(desc.key, {
           key: desc.key,
           title: desc.title,
@@ -4954,32 +5159,36 @@ async function renderHomeScreen({ forceRefresh = false, preserveScroll = false }
     }
 
     if (desc.kind === "static-songs") {
-      const sig = getRowRenderSignature("songs", desc.songs);
+      const staticSongs =
+        desc.key === "recently-played"
+          ? desc.songs
+          : filterByLanguages(desc.songs, getActiveHomeAllowedLanguages(chipLang));
+      const sig = getRowRenderSignature("songs", staticSongs);
       if (section.dataset.renderSig !== sig) {
-        fillAlbumRowSection(section, desc.songs);
+        fillAlbumRowSection(section, staticSongs, { chipLang });
         section.dataset.renderSig = sig;
       }
       snapshotMap.set(desc.key, {
         key: desc.key,
         title: desc.title,
         kind: "songs",
-        items: desc.songs,
+        items: staticSongs,
       });
     } else if (snapshotMap.has(desc.key) && section.dataset.hasRenderedContent !== "1") {
       // Stale-while-revalidate: populate cached row immediately without waiting
       const cached = snapshotMap.get(desc.key);
       if (cached.kind === "songs" && Array.isArray(cached.items) && cached.items.length > 0) {
-        fillAlbumRowSection(section, cached.items);
+        fillAlbumRowSection(section, cached.items, { chipLang });
         section.dataset.renderSig = getRowRenderSignature("songs", cached.items);
       } else if (cached.kind === "moods" && desc.recipes) {
         renderMoodCardsRowInto(section, desc.recipes, desc.lang, cached.songsMap || {});
         section.dataset.renderSig = getRowRenderSignature("moods", cached.songsMap || {});
       } else if (cached.kind === "artists" && Array.isArray(cached.items) && cached.items.length > 0) {
-        createArtistsDisplayRow(section, cached.title, cached.items);
+        createArtistsDisplayRow(section, cached.title, cached.items, chipLang);
         section.dataset.renderSig = getRowRenderSignature("artists", cached.items);
       }
     } else if (desc.kind === "lazy-mood-cards" && section.dataset.hasRenderedContent !== "1") {
-      // Render colorful mood tiles immediately before covers resolve
+      // Render mood tiles immediately before covers resolve
       renderMoodCardsRowInto(section, desc.recipes, desc.lang, {});
     }
 
@@ -4994,11 +5203,23 @@ async function renderHomeScreen({ forceRefresh = false, preserveScroll = false }
   const lazyDescriptors = descriptors.filter((d) => typeof d.loader === "function");
   const immediateRows = lazyDescriptors.slice(0, 3);
   const deferredRows = lazyDescriptors.slice(3);
+  const startedKeys = new Set(immediateRows.map((d) => d.key));
+
+  const triggerNextDeferredRow = () => {
+    const nextDesc = deferredRows.find((d) => !startedKeys.has(d.key));
+    if (!nextDesc) return;
+    startedKeys.add(nextDesc.key);
+    const nextSec = sectionsByKey.get(nextDesc.key);
+    if (nextSec) {
+      if (state.homeRowObserver) state.homeRowObserver.unobserve(nextSec);
+      hydrateHomeDescriptor(nextDesc, nextSec, token, snapshotMap, chipLang, triggerNextDeferredRow);
+    }
+  };
 
   const immediatePromises = immediateRows.map((desc) => {
     const sec = sectionsByKey.get(desc.key);
     return sec
-      ? hydrateHomeDescriptor(desc, sec, token, snapshotMap, chipLang)
+      ? hydrateHomeDescriptor(desc, sec, token, snapshotMap, chipLang, triggerNextDeferredRow)
       : Promise.resolve();
   });
 
@@ -5006,8 +5227,10 @@ async function renderHomeScreen({ forceRefresh = false, preserveScroll = false }
     if (snapshotMap.size >= 3 || typeof IntersectionObserver !== "function") {
       // Snapshot already on screen: quietly revalidate deferred rows too without blocking
       deferredRows.forEach((desc) => {
+        if (startedKeys.has(desc.key)) return;
+        startedKeys.add(desc.key);
         const sec = sectionsByKey.get(desc.key);
-        if (sec) hydrateHomeDescriptor(desc, sec, token, snapshotMap, chipLang);
+        if (sec) hydrateHomeDescriptor(desc, sec, token, snapshotMap, chipLang, triggerNextDeferredRow);
       });
     } else {
       const descByKey = new Map(deferredRows.map((d) => [d.key, d]));
@@ -5018,8 +5241,9 @@ async function renderHomeScreen({ forceRefresh = false, preserveScroll = false }
             obs.unobserve(ioEntry.target);
             const key = ioEntry.target.dataset.homeRowKey;
             const d = descByKey.get(key);
-            if (d) {
-              hydrateHomeDescriptor(d, ioEntry.target, token, snapshotMap, chipLang);
+            if (d && !startedKeys.has(d.key)) {
+              startedKeys.add(d.key);
+              hydrateHomeDescriptor(d, ioEntry.target, token, snapshotMap, chipLang, triggerNextDeferredRow);
             }
           });
         },
@@ -5028,7 +5252,7 @@ async function renderHomeScreen({ forceRefresh = false, preserveScroll = false }
 
       deferredRows.forEach((desc) => {
         const sec = sectionsByKey.get(desc.key);
-        if (sec) state.homeRowObserver.observe(sec);
+        if (sec && !startedKeys.has(desc.key)) state.homeRowObserver.observe(sec);
       });
     }
   }
@@ -5309,13 +5533,21 @@ function buildSongCardElement(song, list, index) {
   return card;
 }
 
-function fillAlbumRowSection(section, songs) {
+function fillAlbumRowSection(section, songs, { chipLang = state.selectedLanguage } = {}) {
   const row = section.querySelector(".horiz-row");
   if (!row) return;
   row.innerHTML = "";
 
-  const displaySongs = (songs || []).slice(0, 25);
-  if (displaySongs.length === 0) {
+  const rowKey = section.dataset?.homeRowKey || "";
+  const isRecentException = rowKey === "recently-played";
+  const allowedLangs = getActiveHomeAllowedLanguages(chipLang);
+  const sourceSongs = isRecentException
+    ? songs || []
+    : filterByLanguages(songs || [], allowedLangs);
+  const minRequired = isRecentException ? 1 : MIN_HOME_ROW_SONGS;
+
+  const displaySongs = sourceSongs.slice(0, 25);
+  if (displaySongs.length < minRequired) {
     section.hidden = true;
     return;
   }
@@ -5349,7 +5581,7 @@ function renderPickFavoriteArtistsRow() {
 
   const allowedSet = new Set(getActiveHomeAllowedLanguages(state.selectedLanguage));
   const filteredCurated = CURATED_ARTISTS.filter((artist) =>
-    allowedSet.has(guessArtistLanguage(artist))
+    isArtistInSelectedLanguages(artist, allowedSet)
   );
   const artistsToShow = filteredCurated.length > 0 ? filteredCurated : CURATED_ARTISTS;
 
@@ -5437,10 +5669,14 @@ function createTopArtistsRowSection(effectiveLang, topArtists, chipLang) {
   const row = document.createElement("div");
   row.className = "horiz-row";
 
+  const allowedLangs = getActiveHomeAllowedLanguages(chipLang);
+  const allowedSet = new Set(allowedLangs);
   const langPool =
     chipLang && chipLang !== "All"
-      ? SEED_ARTISTS_BY_LANG[chipLang] || CURATED_ARTISTS
-      : [...topArtists, ...state.pickedArtists, ...CURATED_ARTISTS];
+      ? SEED_ARTISTS_BY_LANG[chipLang] || []
+      : [...topArtists, ...state.pickedArtists, ...CURATED_ARTISTS].filter((a) =>
+          isArtistInSelectedLanguages(a, allowedSet)
+        );
 
   const merged = [...new Set(langPool)].slice(0, 12);
   merged.forEach((artist) => {
@@ -5596,9 +5832,13 @@ async function deezerJsonpCached(pathAndQuery) {
   });
 }
 
-function mapItunesRawTrack(item, defaultLang = "Telugu") {
+function mapItunesRawTrack(item, defaultLang = "") {
   const artSmall = item.artworkUrl100 || "";
   const artwork = artSmall ? artSmall.replace("100x100", "600x600") : "";
+  const genreLower = (item.primaryGenreName || "").trim().toLowerCase();
+  const mappedLang =
+    mapGenreToLanguage(item.primaryGenreName, "IN") ||
+    (ENGLISH_GENRES.has(genreLower) ? "English" : "");
   return {
     id: String(item.trackId),
     artistId: item.artistId ? String(item.artistId) : "",
@@ -5617,16 +5857,21 @@ function mapItunesRawTrack(item, defaultLang = "Telugu") {
     previewUrl: item.previewUrl || "",
     trackViewUrl: item.trackViewUrl || "",
     durationMs: Number(item.trackTimeMillis) || 0,
-    language: defaultLang,
+    language: mappedLang || (ALLOWED_LANGUAGES.has(defaultLang) ? defaultLang : ""),
     source: "itunes",
   };
 }
 
-function mapDeezerRawTrack(track, fallbackAlbum = null, defaultLang = "Telugu") {
+function mapDeezerRawTrack(track, fallbackAlbum = null, defaultLang = "") {
   const coverXl = track.album?.cover_xl || fallbackAlbum?.deezerArtwork || "";
   const coverBig = track.album?.cover_big || fallbackAlbum?.coverBig || "";
   const itunesArt = fallbackAlbum?.itunesArtwork || "";
   const artwork = itunesArt || coverXl || coverBig || fallbackAlbum?.artwork || "";
+  const safeLang = ALLOWED_LANGUAGES.has(defaultLang)
+    ? defaultLang
+    : ALLOWED_LANGUAGES.has(fallbackAlbum?.language)
+      ? fallbackAlbum.language
+      : "";
 
   return {
     id: `dz_${track.id}`,
@@ -5644,7 +5889,7 @@ function mapDeezerRawTrack(track, fallbackAlbum = null, defaultLang = "Telugu") 
     artworkResolution: itunesArt ? 600 : coverXl ? 1000 : coverBig ? 500 : 0,
     previewUrl: track.preview || "",
     durationMs: (Number(track.duration) || 0) * 1000,
-    language: defaultLang,
+    language: safeLang,
     source: "deezer",
   };
 }
