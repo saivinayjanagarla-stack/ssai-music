@@ -2531,6 +2531,79 @@ body.is-audio-playing .mini-eq span {
   vertical-align: middle;
 }
 
+.dubbed-badge {
+  display: inline-block;
+  margin-left: 5px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  color: #ffffff;
+  font-size: 0.62rem;
+  font-weight: 700;
+  vertical-align: middle;
+  flex-shrink: 0;
+}
+
+.editors-pick-badge {
+  display: inline-block;
+  margin-left: 5px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #ffffff;
+  font-size: 0.62rem;
+  font-weight: 800;
+  vertical-align: middle;
+  flex-shrink: 0;
+}
+
+.card-badges-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.card-badges-row .yt-badge,
+.card-badges-row .dubbed-badge,
+.card-badges-row .editors-pick-badge {
+  margin-left: 0;
+}
+
+.yt-album-thumb-wrap {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 12px;
+  overflow: hidden;
+  margin-bottom: 8px;
+  background: var(--surface-2);
+}
+
+.yt-album-thumb-wrap img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.album-card.is-yt-playlist-card {
+  display: flex;
+  flex-direction: column;
+}
+
+.home-empty-state {
+  margin: 36px auto;
+  padding: 28px 20px;
+  text-align: center;
+  border-radius: 20px;
+  max-width: 340px;
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+}
+
 /* Profile & Cards */
 .empty-card,
 .glass-card {

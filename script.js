@@ -68,24 +68,47 @@ const LOOKUP_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
 const ALBUM_CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 const PLAYLIST_COVER_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 const YT_PLAYLIST_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+const CLASSICS_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+const TRENDING_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
 const YT_FALLBACK_CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour
 const YT_META_MATCH_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 const MAX_CONCURRENT_REQUESTS = 6;
 const SEARCH_TIMEOUT_MS = 3000;
 const ITUNES_PLAYLIST_MIN_SONGS = 15;
 const CUSTOM_PLAYLIST_MIN_SONGS = 10;
+const MIN_HOME_ITEMS = 3;
 
 const PREFERRED_CHANNELS = [
   "SVC Recording Company",
   "Aditya Music",
   "Lahari Music",
-  "T-Series Telugu",
   "Amulya DJ Songs",
   "Saregama",
+  "T-Series Telugu",
   "Sony Music South",
   "Think Music",
   "Zee Music",
 ];
+
+const YT_LABEL_CHANNELS_BY_LANG = {
+  Telugu: [
+    "aditya music",
+    "lahari music",
+    "t-series telugu",
+    "saregama telugu",
+    "mango music",
+    "sony music south",
+  ],
+  Tamil: ["think music", "sony music south", "saregama tamil", "lahari music"],
+  Hindi: ["t-series", "zee music company", "tips official", "sony music india", "saregama music"],
+};
+
+const MELODY_SINGERS_BY_LANG = {
+  Telugu: ["Sid Sriram", "Chinmayi", "Karthik", "Hariharan", "S. P. Balasubrahmanyam", "Sunitha", "Shreya Ghoshal"],
+  Tamil: ["Hariharan", "Karthik", "Chinmayi", "Sid Sriram", "S. P. Balasubrahmanyam"],
+  Hindi: ["Arijit Singh", "Shreya Ghoshal", "Atif Aslam", "Jubin Nautiyal"],
+  English: ["Ed Sheeran", "Adele", "Sam Smith"],
+};
 
 const YT_EXCLUDED_TITLE_WORDS = [
   "nonstop",
@@ -108,6 +131,9 @@ const ALBUM_CACHE_PREFIX = "swara_album_24h_v1:";
 const PLAYLIST_CACHE_PREFIX = "swara_playlist_v2:";
 const YT_PLAYLIST_CACHE_PREFIX = "ssai_yt_playlist_7d_v1:";
 const PLAYLIST_COVER_CACHE_PREFIX = "ssai_pl_cover_24h_v1:";
+const CLASSICS_CACHE_KEY = "ssai_classics_7d_v1";
+const APPLE_TRENDING_CACHE_KEY = "ssai_apple_trending_6h_v1";
+const YT_TRENDING_CACHE_KEY = "ssai_yt_trending_6h_v1";
 const HOME_SNAPSHOT_PREFIX = "swara_home_swr_v1:";
 const ARTIST_META_CACHE_PREFIX = "swara_artist_meta_v1:";
 const YT_FALLBACK_CACHE_PREFIX = "swara_yt_search_v1:";
@@ -1038,6 +1064,9 @@ function bindEvents() {
     clearStorageByPrefix(PLAYLIST_CACHE_PREFIX);
     clearStorageByPrefix(YT_PLAYLIST_CACHE_PREFIX);
     clearStorageByPrefix(PLAYLIST_COVER_CACHE_PREFIX);
+    clearStorageByPrefix(CLASSICS_CACHE_KEY);
+    localStorage.removeItem(APPLE_TRENDING_CACHE_KEY);
+    localStorage.removeItem(YT_TRENDING_CACHE_KEY);
     clearStorageByPrefix(HOME_SNAPSHOT_PREFIX);
     clearStorageByPrefix(LYRICS_CACHE_PREFIX);
     clearStorageByPrefix(YT_FALLBACK_CACHE_PREFIX);
@@ -1447,6 +1476,13 @@ function recordCompletedRecentSong(song, durationSec) {
   );
   state.recentlyPlayed = [entry, ...remaining].slice(0, 50);
   saveJson(RECENTLY_PLAYED_KEY, state.recentlyPlayed);
+  // Also store classified song types on completed play history item
+  const completedTypes = classifySongTypes({ ...song, language: validLang });
+  const histIdx = state.history.findIndex((h) => h && h.id === entry.id);
+  if (histIdx >= 0) {
+    state.history[histIdx] = { ...state.history[histIdx], types: completedTypes, language: validLang };
+    saveJson(HISTORY_KEY, state.history);
+  }
   updateLibraryUI();
   clearStorageByPrefix(HOME_SNAPSHOT_PREFIX);
   if (state.activeNav === "home" && state.screenStack.length === 0) {
@@ -1689,11 +1725,15 @@ function restoreScreenEntry(entry) {
       fromRestore: true,
     });
   } else if (entry.type === "playlist") {
-    openMoodPlaylistPage(entry.params.recipeId, entry.params.language, {
-      fromRestore: true,
-      chosenCover: entry.params.chosenCover || null,
-      customPlaylist: entry.params.customPlaylist || null,
-    });
+    if (entry.params.ytPlaylistAlbum) {
+      openYouTubePlaylistPage(entry.params.ytPlaylistAlbum, { fromRestore: true });
+    } else {
+      openMoodPlaylistPage(entry.params.recipeId, entry.params.language, {
+        fromRestore: true,
+        chosenCover: entry.params.chosenCover || null,
+        customPlaylist: entry.params.customPlaylist || null,
+      });
+    }
   } else if (entry.type === "privacy") {
     syncOverlayVisibility();
   }
@@ -2602,9 +2642,21 @@ function shuffleArray(list) {
   return arr;
 }
 
-/* ---------- iTunes Search API (6h cache + ~15 req/min rate limit) ---------- */
+/* ---------- iTunes Search API + Unified Language Tagging ---------- */
 
-function mapGenreToLanguage(primaryGenreName, country) {
+const SINGLE_LANGUAGE_ARTISTS = new Map();
+if (Array.isArray(window.SSAI_ARTISTS_CATALOG)) {
+  window.SSAI_ARTISTS_CATALOG.forEach((entry) => {
+    if (!entry?.name) return;
+    const langs = Array.isArray(entry.languages) ? entry.languages : [entry.language];
+    // (d) ONLY artists that have a single language in artists.js (skip multi-language artists)
+    if (langs.length === 1 && langs[0] && ALLOWED_LANGUAGES.has(langs[0])) {
+      SINGLE_LANGUAGE_ARTISTS.set(entry.name.trim().toLowerCase(), langs[0]);
+    }
+  });
+}
+
+function mapGenreToLanguage(primaryGenreName, country = "IN") {
   const g = (primaryGenreName || "").trim().toLowerCase();
   if (!g) return null;
 
@@ -2619,16 +2671,81 @@ function mapGenreToLanguage(primaryGenreName, country) {
   return null;
 }
 
+function isDubbedTeluguEntry(title, album, genre = "") {
+  const titleAlb = `${title || ""} ${album || ""}`;
+  const low = titleAlb.toLowerCase();
+  const hasCue =
+    low.includes("(telugu version)") ||
+    low.includes("dubbed") ||
+    /\btelugu\b/.test(low);
+  const saysTelugu =
+    String(genre || "").trim().toLowerCase() === "telugu" || /\btelugu\b/.test(low);
+  return hasCue && saysTelugu && (low.includes("(telugu version)") || low.includes("dubbed"));
+}
+
+function detectItemLanguage({
+  genre = "",
+  title = "",
+  album = "",
+  artist = "",
+  country = "IN",
+} = {}) {
+  // (a) iTunes primaryGenreName
+  const genreLang = mapGenreToLanguage(genre, country);
+  if (genreLang) return genreLang;
+
+  // (b) Script in title / album / artist
+  const combined = `${title || ""} ${album || ""} ${artist || ""}`;
+  if (/[\u0C00-\u0C7F]/.test(combined)) return "Telugu";
+  if (/[\u0B80-\u0BFF]/.test(combined)) return "Tamil";
+  if (/[\u0900-\u097F]/.test(combined)) return "Hindi";
+
+  // (c) Explicit language words in album or title
+  const titleAlb = `${title || ""} ${album || ""}`.toLowerCase();
+  if (/\btelugu\b/.test(titleAlb)) return "Telugu";
+  if (/\btamil\b/.test(titleAlb)) return "Tamil";
+  if (/\bhindi\b/.test(titleAlb)) return "Hindi";
+
+  // (d) Single-language artist from artists.js (skip multi-language artists)
+  const normArtist = String(artist || "").trim().toLowerCase();
+  if (SINGLE_LANGUAGE_ARTISTS.has(normArtist)) {
+    return SINGLE_LANGUAGE_ARTISTS.get(normArtist);
+  }
+
+  // Fallback for dubbed cue without genre
+  if (isDubbedTeluguEntry(title, album, genre)) return "Telugu";
+
+  // (e) Unknown
+  return "Unknown";
+}
+
+function detectYouTubeChartLanguage(snippet) {
+  const rawLang = (snippet?.defaultAudioLanguage || snippet?.defaultLanguage || "").toLowerCase();
+  if (rawLang.startsWith("te")) return "Telugu";
+  if (rawLang.startsWith("ta")) return "Tamil";
+  if (rawLang.startsWith("hi")) return "Hindi";
+  if (rawLang.startsWith("en")) return "English";
+
+  const title = snippet?.title || "";
+  if (/[\u0C00-\u0C7F]/.test(title) || /\btelugu\b/i.test(title)) return "Telugu";
+  if (/[\u0B80-\u0BFF]/.test(title) || /\btamil\b/i.test(title)) return "Tamil";
+  if (/[\u0900-\u097F]/.test(title) || /\bhindi\b/i.test(title)) return "Hindi";
+
+  const ch = (snippet?.channelTitle || "").toLowerCase();
+  for (const [lang, channels] of Object.entries(YT_LABEL_CHANNELS_BY_LANG)) {
+    if (channels.some((c) => ch.includes(c))) return lang;
+  }
+  return "Unknown";
+}
+
 function shouldDropDubbedTrack(trackName, collectionName, targetLanguage) {
   const text = `${trackName || ""} ${collectionName || ""}`.toLowerCase();
-  if (
-    text.includes("dubbed") ||
-    text.includes("malayalam") ||
-    text.includes("kannada")
-  ) {
+  if (text.includes("malayalam") || text.includes("kannada")) {
     return true;
   }
-  if (text.includes("telugu version") && targetLanguage !== "Telugu") return true;
+  if ((text.includes("dubbed") || text.includes("telugu version")) && targetLanguage !== "Telugu") {
+    return true;
+  }
   if (text.includes("tamil version") && targetLanguage !== "Tamil") return true;
   if (text.includes("hindi version") && targetLanguage !== "Hindi") return true;
   return false;
@@ -2984,9 +3101,23 @@ async function searchItunes(
         const id = String(track.trackId);
         if (skipGenreFilter && seenIds.has(id)) return;
 
-        const mappedLang = mapGenreToLanguage(track.primaryGenreName, country);
+        const detectedLang = detectItemLanguage({
+          genre: track.primaryGenreName,
+          title: track.trackName,
+          album: track.collectionName,
+          artist: track.artistName,
+          country,
+        });
+        const mappedLang = ALLOWED_LANGUAGES.has(detectedLang) ? detectedLang : null;
         if (!skipGenreFilter && !mappedLang) return;
         seenIds.add(id);
+
+        const dubbedFlag = isDubbedTeluguEntry(
+          track.trackName,
+          track.collectionName,
+          track.primaryGenreName
+        );
+        const finalLang = dubbedFlag ? "Telugu" : mappedLang || "Unknown";
 
         const artSmall = track.artworkUrl100 || "";
         const artwork = artSmall ? artSmall.replace("100x100", "600x600") : "";
@@ -3009,7 +3140,8 @@ async function searchItunes(
           trackViewUrl: track.trackViewUrl || "",
           durationMs: Number(track.trackTimeMillis) || 0,
           genre: track.primaryGenreName || "",
-          language: mappedLang || "",
+          language: finalLang,
+          dubbed: dubbedFlag,
           source: "itunes",
         });
       });
@@ -3033,10 +3165,88 @@ async function searchItunes(
   return skipGenreFilter ? rawItems : filterAndDedupeSongs(rawItems, filterLanguage);
 }
 
-/* ---------- Listening History & Taste Ranking ---------- */
+/* ---------- Song Type Classification & Listening History ---------- */
+
+const SONG_TYPE_LABELS = {
+  melody: "Melody",
+  mass: "Mass",
+  dj: "DJ",
+  folk: "Folk",
+  devotional: "Devotional",
+  sad: "Sad",
+  love: "Love / Romantic",
+};
+
+function classifySongTypes(song) {
+  if (!song) return [];
+  const text = `${song.title || ""} ${song.album || ""} ${song.artist || ""} ${song.genre || ""}`.toLowerCase();
+  const isDjOrRemix = /\b(dj|remix|club|bass)\b|dhol mix/.test(text) || song.kind === "dj";
+  const found = [];
+
+  if (isDjOrRemix) found.push("dj");
+  if (/\b(mass|title song|theme|entry|intro|bgm)\b/.test(text) || song.kind === "mass") {
+    found.push("mass");
+  }
+  if (/\b(folk|janapada|telangana|bonalu|dappu)\b/.test(text) || song.kind === "folk") {
+    found.push("folk");
+  }
+  if (/\b(devotional|spiritual|bhakti|bhajan|aarti|stotram|stothram|suprabhatam|hanuman|ganesh|shiva|venkateswara|ayyappa|krishna)\b/.test(text)) {
+    found.push("devotional");
+  }
+  if (/\b(sad|viraham|heartbreak|pain|broken|tears|judai|dard|bewafa|alvida|kanneeru|vidai)\b/.test(text)) {
+    found.push("sad");
+  }
+  if (/\b(love|prema|ishq|pyar|kadhal|romantic|romance)\b/.test(text)) {
+    found.push("love");
+  }
+
+  // Melody: melody singers for that language OR keywords, and NOT dj/remix
+  const singers = MELODY_SINGERS_BY_LANG[song.language] || [];
+  const hasMelodySinger = singers.some((s) =>
+    normalizeSearchText(song.artist || "").includes(normalizeSearchText(s))
+  );
+  if (!isDjOrRemix && (hasMelodySinger || /\b(melody|acoustic|unplugged)\b/.test(text))) {
+    found.push("melody");
+  }
+
+  return [...new Set(found)].slice(0, 2);
+}
+
+function computeTopSongType(selectedLanguages = getActiveHomeAllowedLanguages()) {
+  const allowedSet = new Set(selectedLanguages);
+  const pool = (state.history || [])
+    .filter((item) => item && item.language && allowedSet.has(item.language))
+    .slice(0, 50);
+
+  if (pool.length === 0) return null;
+
+  const scores = new Map();
+  pool.forEach((item, ageRank) => {
+    const types = Array.isArray(item.types) && item.types.length > 0 ? item.types : classifySongTypes(item);
+    const weight = Math.pow(0.94, ageRank);
+    types.forEach((typeId) => {
+      scores.set(typeId, (scores.get(typeId) || 0) + weight);
+    });
+  });
+
+  if (scores.size === 0) {
+    return { id: "melody", label: SONG_TYPE_LABELS.melody, weight: 1 };
+  }
+  const top = [...scores.entries()].sort((a, b) => b[1] - a[1])[0];
+  return { id: top[0], label: SONG_TYPE_LABELS[top[0]] || "Melody", weight: top[1] };
+}
 
 function recordPlayHistory(song) {
-  const validLang = ALLOWED_LANGUAGES.has(song.language) ? song.language : "";
+  const detected = ALLOWED_LANGUAGES.has(song.language)
+    ? song.language
+    : detectItemLanguage({
+        genre: song.genre || "",
+        title: song.title,
+        album: song.album,
+        artist: song.artist,
+      });
+  const validLang = ALLOWED_LANGUAGES.has(detected) ? detected : "Unknown";
+  const songTypes = classifySongTypes({ ...song, language: validLang });
   const entry = {
     id: song.id,
     artistId: song.artistId || "",
@@ -3045,7 +3255,10 @@ function recordPlayHistory(song) {
     title: song.title,
     artist: song.artist,
     album: song.album || "",
+    genre: song.genre || "",
     language: validLang,
+    types: songTypes,
+    dubbed: Boolean(song.dubbed),
     artwork: getPrimaryCoverUrl(song, 600),
     itunesArtwork: song.itunesArtwork || "",
     deezerArtwork: song.deezerArtwork || "",
@@ -3731,118 +3944,13 @@ const MOOD_RECIPES = [
     terms: ["rain", "varsham", "baarish", "mazhai", "monsoon"],
   },
   {
-    id: "old-melody",
+    id: "classics",
     group: "nostalgia",
-    sourceType: "itunes",
-    title: "Old Melody",
-    sub: "Pre-2000 classics",
-    minSongs: ITUNES_PLAYLIST_MIN_SONGS,
-    yearMax: 1999,
-    excludeKeywords: ["remix", "lofi", "mix", "reprise", "version", "dj"],
-    eraArtistsByLang: {
-      Telugu: [
-        "S. P. Balasubrahmanyam",
-        "P. Susheela",
-        "S. Janaki",
-        "K. S. Chithra",
-        "Ghantasala",
-        "Ilaiyaraaja",
-      ],
-      Tamil: [
-        "Ilaiyaraaja",
-        "S. P. Balasubrahmanyam",
-        "S. Janaki",
-        "K. S. Chithra",
-        "P. Susheela",
-      ],
-      Hindi: [
-        "Lata Mangeshkar",
-        "Kishore Kumar",
-        "Kumar Sanu",
-        "Alka Yagnik",
-        "Udit Narayan",
-      ],
-      English: ["80s ballads", "70s soft rock", "90s soft rock"],
-    },
-    terms: ["old melody", "retro evergreen", "golden oldies"],
-  },
-  {
-    id: "90s",
-    group: "nostalgia",
-    sourceType: "itunes",
-    title: "90s Hits",
-    sub: "Golden decade",
-    minSongs: ITUNES_PLAYLIST_MIN_SONGS,
-    yearMin: 1990,
-    yearMax: 1999,
-    excludeKeywords: ["remix", "lofi", "mix", "reprise", "dj"],
-    eraArtistsByLang: {
-      Telugu: [
-        "Ilaiyaraaja",
-        "Koti",
-        "M. M. Keeravani",
-        "Vidyasagar",
-        "S. P. Balasubrahmanyam",
-        "K. S. Chithra",
-        "Mano",
-      ],
-      Hindi: [
-        "Nadeem-Shravan",
-        "Kumar Sanu",
-        "Udit Narayan",
-        "Alka Yagnik",
-        "Anu Malik",
-        "A. R. Rahman",
-      ],
-      Tamil: [
-        "A. R. Rahman",
-        "Ilaiyaraaja",
-        "S. P. Balasubrahmanyam",
-        "K. S. Chithra",
-        "Hariharan",
-      ],
-      English: ["90s pop hits", "90s r&b", "90s rock"],
-    },
-    terms: ["90s hits", "90s melody", "90s classics"],
-  },
-  {
-    id: "2000s-love",
-    group: "nostalgia",
-    sourceType: "itunes",
-    title: "2000s Love Songs",
-    sub: "2000–2009 romance",
-    minSongs: ITUNES_PLAYLIST_MIN_SONGS,
-    yearMin: 2000,
-    yearMax: 2009,
-    excludeKeywords: ["remix", "lofi", "mix", "reprise", "dj"],
-    eraArtistsByLang: {
-      Telugu: [
-        "Devi Sri Prasad",
-        "Mani Sharma",
-        "Harris Jayaraj",
-        "Mickey J Meyer",
-        "Karthik",
-        "Chakri",
-        "K. S. Chithra",
-      ],
-      Hindi: [
-        "Pritam",
-        "Sonu Nigam",
-        "Shreya Ghoshal",
-        "Atif Aslam",
-        "A. R. Rahman",
-        "Mohit Chauhan",
-      ],
-      Tamil: [
-        "Harris Jayaraj",
-        "Yuvan Shankar Raja",
-        "A. R. Rahman",
-        "Karthik",
-        "Haricharan",
-      ],
-      English: ["2000s love songs", "2000s pop", "2000s r&b"],
-    },
-    terms: ["2000s love", "2000s romance", "2000s hits"],
+    sourceType: "classics",
+    title: "Classics",
+    sub: "Timeless soundtracks",
+    minSongs: 3,
+    terms: ["classics", "evergreen"],
   },
   {
     id: "sad",
@@ -4019,29 +4127,8 @@ function isRemixSong(song) {
   return /\b(remix|dj\s+mix|mashup|club\s+mix|rework|slowed|reverb)\b/.test(text);
 }
 
-function songMatchesEraRecipe(song, recipe) {
-  if (!recipe.yearMin && !recipe.yearMax) return true;
-  const yr = song.releaseDate ? Number(String(song.releaseDate).slice(0, 4)) : 0;
-  if (yr > 0) {
-    if ((!recipe.yearMin || yr >= recipe.yearMin) && (!recipe.yearMax || yr <= recipe.yearMax)) {
-      return true;
-    }
-  }
-  // iTunes often lists re-release dates; also check album/title for era indicators
-  const text = `${song.album || ""} ${song.title || ""}`.toLowerCase();
-  const yearMatches = text.match(/\b(19\d{2}|20\d{2})\b/g) || [];
-  for (const ym of yearMatches) {
-    const parsed = Number(ym);
-    if ((!recipe.yearMin || parsed >= recipe.yearMin) && (!recipe.yearMax || parsed <= recipe.yearMax)) {
-      return true;
-    }
-  }
-  if (recipe.id === "90s" && /\b(90s|90's|nineties)\b/.test(text)) return true;
-  if (recipe.id === "2000s-love" && /\b(2000s|2000's)\b/.test(text)) return true;
-  if (recipe.id === "old-melody" && /\b(retro|classic|evergreen|golden|80s|70s|90s)\b/.test(text)) {
-    return true;
-  }
-  return false;
+function songMatchesEraRecipe() {
+  return true;
 }
 
 function getSeedArtistsForLanguageAndRecipe(recipe, effectiveLang) {
@@ -4053,7 +4140,6 @@ function getSeedArtistsForLanguageAndRecipe(recipe, effectiveLang) {
       if (!langs.includes(effectiveLang)) return false;
       const groups = entry.groups || [entry.group];
       if (recipe.id === "folk") return groups.includes("Folk") || groups.includes("Singers");
-      if (recipe.id === "old-melody" || recipe.id === "90s") return groups.includes("Legends") || groups.includes("Music Directors");
       return groups.includes("Music Directors") || groups.includes("Singers");
     })
     .map((entry) => entry.name);
@@ -4082,15 +4168,6 @@ function scoreMoodPlaylistSong(song, recipe, seedArtistsLower) {
         score += 2;
         break;
       }
-    }
-  }
-
-  if (recipe.yearMin || recipe.yearMax) {
-    const yr = song.releaseDate ? Number(String(song.releaseDate).slice(0, 4)) : 0;
-    if (yr > 0 && (!recipe.yearMin || yr >= recipe.yearMin) && (!recipe.yearMax || yr <= recipe.yearMax)) {
-      score += 3;
-    } else if (songMatchesEraRecipe(song, recipe)) {
-      score += 1.5;
     }
   }
 
@@ -4152,7 +4229,12 @@ async function loadSeedPlaylistsJson() {
     seedPlaylistsPromise = fetch("seed-playlists.json")
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
-        if (data && data.playlists && typeof data.playlists === "object") {
+        if (
+          data &&
+          (Array.isArray(data.djPlaylists) ||
+            Array.isArray(data.folkPlaylists) ||
+            (data.playlists && typeof data.playlists === "object"))
+        ) {
           state.seedPlaylistsData = data;
           return data;
         }
@@ -4161,6 +4243,37 @@ async function loadSeedPlaylistsJson() {
       .catch(() => null);
   }
   return seedPlaylistsPromise;
+}
+
+let trendingSeedPromise = null;
+async function loadTrendingSeedJson() {
+  if (!trendingSeedPromise) {
+    trendingSeedPromise = fetch("trending-seed.json")
+      .then((res) => (res.ok ? res.json() : null))
+      .catch(() => null);
+  }
+  return trendingSeedPromise;
+}
+
+let trendingPicksPromise = null;
+async function loadTrendingPicksJson() {
+  if (!trendingPicksPromise) {
+    trendingPicksPromise = fetch("trending-picks.json")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => (Array.isArray(data) ? data : []))
+      .catch(() => []);
+  }
+  return trendingPicksPromise;
+}
+
+let classicsJsonPromise = null;
+async function loadClassicsJson() {
+  if (!classicsJsonPromise) {
+    classicsJsonPromise = fetch("classics.json")
+      .then((res) => (res.ok ? res.json() : null))
+      .catch(() => ({}));
+  }
+  return classicsJsonPromise;
 }
 
 let customPlaylistsPromise = null;
@@ -4179,11 +4292,62 @@ async function loadCustomPlaylistsJson() {
   return customPlaylistsPromise;
 }
 
+function getYouTubePlaylistAlbumsFromSeed(kind, allowedLangs = []) {
+  const data = state.seedPlaylistsData;
+  if (!data) return [];
+  const allowedSet = new Set(allowedLangs);
+  const rawList = kind === "dj" ? data.djPlaylists : data.folkPlaylists;
+  if (Array.isArray(rawList) && rawList.length > 0) {
+    return rawList
+      .filter((pl) => pl && (!allowedSet.size || allowedSet.has(pl.language)))
+      .slice(0, 12);
+  }
+  // Backward-compatible fallback if old map schema is present
+  const mapObj = data.playlists;
+  if (mapObj && typeof mapObj === "object") {
+    const fallbackPlaylists = [];
+    Object.entries(mapObj).forEach(([key, tracks]) => {
+      const [k, lang] = key.split(":");
+      if (k === kind && Array.isArray(tracks) && tracks.length >= 8 && (!allowedSet.size || allowedSet.has(lang))) {
+        fallbackPlaylists.push({
+          id: `ytpl_${k}_${lang}`,
+          playlistId: `${k}_${lang}`,
+          kind: k,
+          language: lang,
+          title: `${lang} ${k === "dj" ? "DJ Hits" : "Folk Hits"}`,
+          channelTitle: tracks[0]?.channelTitle || "YouTube",
+          artwork: tracks[0]?.youtubeThumb || tracks[0]?.artwork || "",
+          youtubeThumb: tracks[0]?.youtubeThumb || tracks[0]?.artwork || "",
+          trackCount: tracks.length,
+          source: "youtube-playlist",
+          tracks,
+        });
+      }
+    });
+    return fallbackPlaylists.slice(0, 12);
+  }
+  return [];
+}
+
 function getYouTubePlaylistFromCacheOrSeed(recipeId, language) {
   const cacheKey = `${YT_PLAYLIST_CACHE_PREFIX}${recipeId}:${language}`;
   const cached = getMemoryOrStorageCache(cacheKey, YT_PLAYLIST_CACHE_TTL_MS, true);
   if (Array.isArray(cached) && cached.length > 0) {
     return cached;
+  }
+  const albums = getYouTubePlaylistAlbumsFromSeed(recipeId, [language]);
+  if (albums.length > 0) {
+    const merged = [];
+    const seen = new Set();
+    albums.forEach((alb) => {
+      (alb.tracks || []).forEach((t) => {
+        if (t && t.id && !seen.has(t.id)) {
+          seen.add(t.id);
+          merged.push(t);
+        }
+      });
+    });
+    return merged;
   }
   const seedList = state.seedPlaylistsData?.playlists?.[`${recipeId}:${language}`];
   if (Array.isArray(seedList) && seedList.length > 0) {
@@ -4529,6 +4693,13 @@ async function fetchBigMoodPlaylist(
     return live.slice(0, offset + 100);
   }
 
+  if (recipe.sourceType === "classics") {
+    const allowed = language !== "All" ? [language] : getActiveHomeAllowedLanguages("All");
+    const tracks = await fetchClassicsAlbums(allowed);
+    if (typeof onProgress === "function" && tracks.length > 0) onProgress(tracks);
+    return tracks;
+  }
+
   const cacheKey = `${PLAYLIST_CACHE_PREFIX}${recipe.id}:${effectiveLang}:${offset}:${targetLimit}`;
   const cached = getMemoryOrStorageCache(cacheKey, ITUNES_CACHE_TTL_MS, true);
   if (cached && cached.length > 0) {
@@ -4668,6 +4839,11 @@ async function fetchMoodPlaylistTracks(
   // Custom playlists loaded from playlists.json
   if (recipe.sourceType === "custom" && recipe.customEntry) {
     return resolveCustomPlaylistTracks(recipe.customEntry);
+  }
+
+  if (recipe.sourceType === "classics") {
+    const classicsList = await fetchClassicsAlbums(activeAllowed);
+    return classicsList;
   }
 
   // When "All" mixes multiple selected Profile languages
@@ -4838,90 +5014,731 @@ function renderPlaylistSingleCoverInto(containerEl, titleText, coverSpec) {
   containerEl.appendChild(img);
 }
 
-function renderMoodCardsRowInto(section, recipes, lang, songsMap = null) {
-  const row = section.querySelector(".horiz-row");
-  if (!row) return;
+function buildHomeItemRowContent(row, items, { chipLang = state.selectedLanguage } = {}) {
   row.innerHTML = "";
-
-  const allowedLangs = getActiveHomeAllowedLanguages(lang);
-  const isLoadedMap = songsMap !== null && typeof songsMap === "object";
-  const usedCoverUrls = getUsedMoodCoverUrlsOnScreen(section);
   const fragment = document.createDocumentFragment();
-  let visibleCount = 0;
+  const playableSongs = items.filter((it) => it && !it.isAlbum && it.source !== "youtube-playlist");
 
-  recipes.forEach((recipe) => {
-    const rawList = isLoadedMap ? songsMap[recipe.id] : null;
-    const songsForCard = Array.isArray(rawList)
-      ? recipe.sourceType === "youtube"
-        ? rawList
-        : filterByLanguages(rawList, allowedLangs)
-      : [];
-
-    // Strict visibility rule: hide iTunes/custom cards when fewer than minSongs survive
-    if (isLoadedMap && recipe.sourceType !== "youtube") {
-      const minRequired =
-        recipe.sourceType === "custom"
-          ? CUSTOM_PLAYLIST_MIN_SONGS
-          : recipe.minSongs || ITUNES_PLAYLIST_MIN_SONGS;
-      if (songsForCard.length < minRequired) {
-        state.hiddenMoodCards.push({
-          id: recipe.id,
-          title: recipe.title,
-          language: lang,
-          surviving: songsForCard.length,
-          required: minRequired,
-        });
-        return;
-      }
+  items.forEach((item) => {
+    if (!item) return;
+    if (item.source === "youtube-playlist") {
+      fragment.appendChild(buildYouTubePlaylistAlbumCard(item));
+    } else if (item.isAlbum) {
+      fragment.appendChild(buildAlbumCardElement(item));
+    } else {
+      const sIdx = playableSongs.indexOf(item);
+      fragment.appendChild(buildSongCardElement(item, playableSongs, Math.max(0, sIdx)));
     }
-
-    const coverObj = selectPlaylistSingleCover(recipe, songsForCard, lang, usedCoverUrls, 300);
-    if (coverObj.url && !coverObj.url.startsWith("data:image/svg")) {
-      usedCoverUrls.add(normalizeCoverKey(coverObj.url));
-    }
-
-    const card = document.createElement("button");
-    card.type = "button";
-    card.className = "mood-card";
-    card.dataset.moodId = recipe.id;
-    if (coverObj.url && !coverObj.url.startsWith("data:image/svg")) {
-      card.dataset.coverUrl = coverObj.url;
-    }
-
-    const coverBox = document.createElement("div");
-    coverBox.className = "mood-cover-box";
-    renderPlaylistSingleCoverInto(coverBox, recipe.title, coverObj);
-
-    const meta = document.createElement("div");
-    meta.className = "mood-card-meta";
-    const title = document.createElement("h3");
-    title.className = "mood-card-title";
-    title.textContent = recipe.title;
-    const sub = document.createElement("p");
-    sub.className = "mood-card-sub";
-    sub.textContent = recipe.sub;
-
-    meta.append(title, sub);
-    card.append(coverBox, meta);
-    card.addEventListener("click", () =>
-      openMoodPlaylistPage(recipe.id, lang, {
-        chosenCover: coverObj,
-        customPlaylist: recipe.customEntry || null,
-        initialSongs: songsForCard,
-      })
-    );
-    fragment.appendChild(card);
-    visibleCount += 1;
   });
 
-  if (isLoadedMap && visibleCount === 0) {
-    section.hidden = true;
-    return;
+  row.appendChild(fragment);
+}
+
+const EXCLUDED_ALBUM_NAME_WORDS = ["various", "compilation", "karaoke", "jukebox", "hits of"];
+
+function isAlbumTitleExcluded(title, allowRemix = false) {
+  const low = String(title || "").toLowerCase();
+  if (EXCLUDED_ALBUM_NAME_WORDS.some((w) => low.includes(w))) return true;
+  if (!allowRemix && /\bremix\b/i.test(low)) return true;
+  return false;
+}
+
+function normalizeAlbumResultFromItunes(raw, country = "IN", { allowRemix = false } = {}) {
+  if (!raw || !raw.collectionId) return null;
+  const trackCount = Number(raw.trackCount) || 0;
+  if (trackCount < 4) return null;
+  const title = raw.collectionName || raw.trackName || "";
+  if (!title || isAlbumTitleExcluded(title, allowRemix)) return null;
+
+  const lang = detectItemLanguage({
+    genre: raw.primaryGenreName || "",
+    title,
+    album: title,
+    artist: raw.artistName || "",
+    country,
+  });
+  const dubbedFlag = isDubbedTeluguEntry(title, title, raw.primaryGenreName || "");
+  const finalLang = dubbedFlag ? "Telugu" : lang;
+  const artSmall = raw.artworkUrl100 || "";
+  const artwork = artSmall ? artSmall.replace("100x100", "600x600") : "";
+
+  return {
+    id: `col_${raw.collectionId}`,
+    collectionId: String(raw.collectionId),
+    deezerAlbumId: "",
+    artistId: raw.artistId ? String(raw.artistId) : "",
+    title,
+    artist: raw.artistName || "Unknown Artist",
+    album: title,
+    artwork,
+    itunesArtwork: artwork,
+    deezerArtwork: "",
+    coverBig: "",
+    artworkResolution: artwork ? 600 : 0,
+    releaseDate: raw.releaseDate || "",
+    year: raw.releaseDate ? String(raw.releaseDate).slice(0, 4) : "",
+    trackCount,
+    genre: raw.primaryGenreName || "",
+    language: finalLang,
+    dubbed: dubbedFlag,
+    isAlbum: true,
+    source: "itunes",
+  };
+}
+
+function filterValidAlbums(albums, { allowRemix = false, allowedLangs = null } = {}) {
+  const allowedSet = allowedLangs ? new Set(allowedLangs) : null;
+  const seenCols = new Set();
+  const seenNames = new Set();
+  const out = [];
+  for (const alb of albums || []) {
+    if (!alb) continue;
+    const tc = Number(alb.trackCount) || 0;
+    if (tc < 4) continue;
+    if (isAlbumTitleExcluded(alb.title, allowRemix)) continue;
+    if (!alb.language || alb.language === "Unknown" || !ALLOWED_LANGUAGES.has(alb.language)) continue;
+    if (allowedSet && !allowedSet.has(alb.language)) continue;
+    const key = alb.collectionId || alb.id;
+    const norm = `${normalizeSearchText(alb.title)}::${normalizeSearchText(alb.artist)}`;
+    if ((key && seenCols.has(key)) || (norm !== "::" && seenNames.has(norm))) continue;
+    if (key) seenCols.add(key);
+    if (norm !== "::") seenNames.add(norm);
+    out.push({ ...alb, isAlbum: true });
+  }
+  return out;
+}
+
+async function searchValidItunesAlbums(term, { country = "IN", limit = 15, allowedLangs = null, allowRemix = false } = {}) {
+  const raw = await searchItunesEntityCached(term, country, "album", limit).catch(() => []);
+  const mapped = (raw || [])
+    .map((r) => normalizeAlbumResultFromItunes(r, country, { allowRemix }))
+    .filter(Boolean);
+  return filterValidAlbums(mapped, { allowRemix, allowedLangs });
+}
+
+async function fetchClassicsAlbums(allowedLangs = getActiveHomeAllowedLanguages()) {
+  const validLangs = (allowedLangs || []).filter((l) => ALLOWED_LANGUAGES.has(l));
+  if (validLangs.length === 0) return [];
+  const cacheKey = `${CLASSICS_CACHE_KEY}:${validLangs.slice().sort().join("+")}`;
+  const cached = getMemoryOrStorageCache(cacheKey, CLASSICS_CACHE_TTL_MS, true);
+  if (Array.isArray(cached) && cached.length > 0) return cached;
+
+  const classicsData = await loadClassicsJson();
+  if (!classicsData || typeof classicsData !== "object") return [];
+
+  const matchedAlbums = [];
+  const seenCols = new Set();
+
+  for (const lang of validLangs) {
+    const titles = Array.isArray(classicsData[lang]) ? classicsData[lang] : [];
+    for (let i = 0; i < titles.length; i += 4) {
+      const batch = titles.slice(i, i + 4);
+      const resList = await Promise.allSettled(
+        batch.map(async (targetTitle) => {
+          const normTarget = normalizeSearchText(targetTitle);
+          if (!normTarget) return null;
+
+          for (const country of ["IN", "US"]) {
+            const raw = await searchItunesEntityCached(targetTitle, country, "album", 8).catch(() => []);
+            for (const item of raw || []) {
+              const alb = normalizeAlbumResultFromItunes(item, country, { allowRemix: false });
+              if (!alb) continue;
+              const normAlb = normalizeSearchText(alb.title);
+              const sim = Math.max(
+                trigramSimilarity(normTarget, normAlb),
+                levenshteinSimilarity(normTarget, normAlb)
+              );
+              const substringOk =
+                normTarget.length >= 5 && (normAlb.includes(normTarget) || normTarget.includes(normAlb));
+              if (sim >= 0.6 || substringOk) {
+                return { ...alb, language: lang, isAlbum: true };
+              }
+            }
+          }
+          return null;
+        })
+      );
+
+      resList.forEach((r) => {
+        if (r.status === "fulfilled" && r.value && !seenCols.has(r.value.collectionId)) {
+          seenCols.add(r.value.collectionId);
+          matchedAlbums.push(r.value);
+        }
+      });
+    }
   }
 
-  section.hidden = false;
-  row.appendChild(fragment);
-  section.dataset.hasRenderedContent = "1";
+  if (matchedAlbums.length > 0) {
+    setMemoryAndStorageCache(cacheKey, matchedAlbums);
+  }
+  return matchedAlbums;
+}
+
+async function fetchAppleTrendingItems(allowedLangs) {
+  const allowedSet = new Set(allowedLangs);
+  const cached = getMemoryOrStorageCache(APPLE_TRENDING_CACHE_KEY, TRENDING_CACHE_TTL_MS, false);
+  if (cached && Array.isArray(cached.songs) && Array.isArray(cached.albums)) {
+    return {
+      songs: cached.songs.filter((s) => s && allowedSet.has(s.language)),
+      albums: filterValidAlbums(cached.albums, { allowedLangs }),
+    };
+  }
+
+  try {
+    const [songsRes, albumsRes] = await Promise.all([
+      fetchWithTimeout(
+        "https://rss.marketingtools.apple.com/api/v2/in/music/most-played/50/songs.json",
+        { timeoutMs: SEARCH_TIMEOUT_MS }
+      ).then((r) => (r.ok ? r.json() : null)),
+      fetchWithTimeout(
+        "https://rss.marketingtools.apple.com/api/v2/in/music/most-played/50/albums.json",
+        { timeoutMs: SEARCH_TIMEOUT_MS }
+      ).then((r) => (r.ok ? r.json() : null)),
+    ]);
+
+    const songIds = (songsRes?.feed?.results || []).map((r) => r.id).filter(Boolean);
+    const albumIds = (albumsRes?.feed?.results || []).map((r) => r.id).filter(Boolean);
+    if (songIds.length === 0 && albumIds.length === 0) throw new Error("Empty RSS");
+
+    const rankSong = new Map(songIds.map((id, idx) => [String(id), idx + 1]));
+    const rankAlb = new Map(albumIds.map((id, idx) => [String(id), idx + 1]));
+
+    const lookupSongsRaw = songIds.length
+      ? await lookupItunesCached({ id: songIds.slice(0, 50).join(","), country: "IN" }).catch(() => [])
+      : [];
+    const lookupAlbsRaw = albumIds.length
+      ? await lookupItunesCached({ id: albumIds.slice(0, 50).join(","), country: "IN" }).catch(() => [])
+      : [];
+
+    const songs = [];
+    for (const item of lookupSongsRaw) {
+      if (!item?.trackId) continue;
+      const lang = detectItemLanguage({
+        genre: item.primaryGenreName,
+        title: item.trackName,
+        album: item.collectionName,
+        artist: item.artistName,
+        country: "IN",
+      });
+      const art = (item.artworkUrl100 || "").replace("100x100", "600x600");
+      const dubbed = isDubbedTeluguEntry(item.trackName, item.collectionName, item.primaryGenreName);
+      songs.push({
+        id: String(item.trackId),
+        artistId: item.artistId ? String(item.artistId) : "",
+        collectionId: item.collectionId ? String(item.collectionId) : "",
+        title: item.trackName,
+        artist: item.artistName,
+        album: item.collectionName || "",
+        releaseDate: item.releaseDate || "",
+        genre: item.primaryGenreName || "",
+        language: dubbed ? "Telugu" : lang,
+        dubbed,
+        artwork: art,
+        itunesArtwork: art,
+        previewUrl: item.previewUrl || "",
+        trackViewUrl: item.trackViewUrl || "",
+        durationMs: Number(item.trackTimeMillis) || 0,
+        chartRank: rankSong.get(String(item.trackId)) || 99,
+        source: "apple-rss",
+      });
+    }
+
+    const albums = [];
+    for (const item of lookupAlbsRaw) {
+      const mapped = normalizeAlbumResultFromItunes(item, "IN");
+      if (!mapped) continue;
+      mapped.chartRank = rankAlb.get(String(item.collectionId)) || 99;
+      mapped.source = "apple-rss";
+      albums.push(mapped);
+    }
+
+    if (songs.length > 0 || albums.length > 0) {
+      setMemoryAndStorageCache(APPLE_TRENDING_CACHE_KEY, { songs, albums });
+      return {
+        songs: songs.filter((s) => s && allowedSet.has(s.language)),
+        albums: filterValidAlbums(albums, { allowedLangs }),
+      };
+    }
+  } catch {
+    // Fall back silently to trending-seed.json (CORS or offline)
+  }
+
+  const seed = await loadTrendingSeedJson();
+  const seedSongs = (seed?.appleSongs || []).filter((s) => s && allowedSet.has(s.language));
+  const seedAlbs = filterValidAlbums(seed?.appleAlbums || [], { allowedLangs });
+  return { songs: seedSongs, albums: seedAlbs };
+}
+
+async function fetchYouTubeTrendingRaw() {
+  const cached = getMemoryOrStorageCache(YT_TRENDING_CACHE_KEY, TRENDING_CACHE_TTL_MS, true);
+  if (Array.isArray(cached) && cached.length > 0) return cached;
+
+  const seed = await loadTrendingSeedJson();
+  if (!isApiKeyConfigured() || (typeof navigator !== "undefined" && navigator.onLine === false)) {
+    return Array.isArray(seed?.youtubeVideos) ? seed.youtubeVideos : [];
+  }
+
+  try {
+    const videos = [];
+    let pageToken = "";
+    let rankCounter = 0;
+    // Fetch pages 1 to 3 (max 3 quota units per 6 hours)
+    for (let p = 0; p < 3; p += 1) {
+      const params = new URLSearchParams({
+        part: "snippet,contentDetails,statistics",
+        chart: "mostPopular",
+        regionCode: "IN",
+        videoCategoryId: "10",
+        maxResults: "50",
+        key: API_KEY,
+      });
+      if (pageToken) params.set("pageToken", pageToken);
+      const res = await fetchWithTimeout(`${YT_VIDEOS_URL}?${params.toString()}`, { timeoutMs: 4500 });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        const reason = data?.error?.errors?.[0]?.reason || "";
+        if (reason === "quotaExceeded") {
+          showToast("Daily YouTube limit reached, try again tomorrow");
+        }
+        throw new Error(data?.error?.message || `HTTP ${res.status}`);
+      }
+      (data?.items || []).forEach((v) => {
+        rankCounter += 1;
+        const vid = v?.id;
+        const snippet = v?.snippet;
+        if (!vid || !snippet?.title) return;
+        const lang = detectYouTubeChartLanguage(snippet);
+        const durSec = parseIso8601DurationSec(v?.contentDetails?.duration);
+        const thumb16x9 =
+          snippet?.thumbnails?.maxres?.url ||
+          snippet?.thumbnails?.medium?.url ||
+          `https://i.ytimg.com/vi/${vid}/mqdefault.jpg`;
+        videos.push({
+          id: `yt_${vid}`,
+          youtubeVideoId: vid,
+          isYouTubeDirect: true,
+          showYtBadge: true,
+          title: snippet.title,
+          artist: snippet.channelTitle || "YouTube",
+          channelTitle: snippet.channelTitle || "YouTube",
+          rawYtTitle: snippet.title,
+          rawYtChannel: snippet.channelTitle || "YouTube",
+          language: lang,
+          artwork: thumb16x9,
+          youtubeThumb: thumb16x9,
+          durationMs: durSec * 1000,
+          viewCount: Number(v?.statistics?.viewCount || 0),
+          chartRank: rankCounter,
+          source: "youtube-chart",
+        });
+      });
+      pageToken = data?.nextPageToken || "";
+      if (!pageToken) break;
+    }
+
+    if (videos.length > 0) {
+      setMemoryAndStorageCache(YT_TRENDING_CACHE_KEY, videos);
+      return videos;
+    }
+  } catch {
+    // Fall back quietly to trending-seed.json
+  }
+
+  return Array.isArray(seed?.youtubeVideos) ? seed.youtubeVideos : [];
+}
+
+async function resolveEditorTrendingPicks(allowedLangs) {
+  const allowedSet = new Set(allowedLangs);
+  const picks = await loadTrendingPicksJson();
+  const matching = (picks || []).filter((p) => p && p.title && allowedSet.has(p.language));
+  if (matching.length === 0) return [];
+
+  const resolved = [];
+  const resList = await Promise.allSettled(
+    matching.slice(0, 10).map(async (pick) => {
+      const q = `${pick.title} ${pick.artist || ""}`.trim();
+      const hits = await searchItunes(q, {
+        country: getCountryForLanguage(pick.language),
+        filterLanguage: pick.language,
+        limit: 5,
+        timeoutMs: SEARCH_TIMEOUT_MS,
+        logContext: "TrendingPick",
+      }).catch(() => []);
+      if (hits.length > 0) {
+        return { ...hits[0], editorsPick: true, chartRank: 0 };
+      }
+      return null;
+    })
+  );
+  resList.forEach((r) => {
+    if (r.status === "fulfilled" && r.value) resolved.push(r.value);
+  });
+  return resolved;
+}
+
+async function fetchUnifiedTrending(allowedLangs = getActiveHomeAllowedLanguages()) {
+  const allowedSet = new Set(allowedLangs);
+  const [picks, appleRes, ytRaw] = await Promise.all([
+    resolveEditorTrendingPicks(allowedLangs),
+    fetchAppleTrendingItems(allowedLangs),
+    fetchYouTubeTrendingRaw(),
+  ]);
+
+  const ytFiltered = (ytRaw || []).filter((v) => v && allowedSet.has(v.language));
+  const ytMatched = [];
+  const ytUnmatched = [];
+
+  // Match each YouTube item to iTunes ("<cleaned title> <movie>"): similarity >= 0.7 and duration within 8s
+  for (let i = 0; i < Math.min(ytFiltered.length, 15); i += 5) {
+    const batch = ytFiltered.slice(i, i + 5);
+    const resList = await Promise.allSettled(
+      batch.map(async (ytItem) => {
+        const cleaned = cleanYouTubeSongTitle(ytItem.title) || ytItem.title;
+        const movieHint = extractMovieName(ytItem.title, "");
+        const q = `${cleaned} ${movieHint}`.trim();
+        const durSec = (Number(ytItem.durationMs) || 0) / 1000;
+        const cands = await searchItunes(q, {
+          country: "IN",
+          filterLanguage: "All",
+          limit: 6,
+          skipGenreFilter: true,
+          timeoutMs: SEARCH_TIMEOUT_MS,
+          logContext: "YTChartMatch",
+        }).catch(() => []);
+
+        const normTarget = normalizeSearchText(cleaned);
+        let best = null;
+        let bestSim = 0;
+        for (const cand of cands) {
+          const candDur = (Number(cand.durationMs) || 0) / 1000;
+          if (durSec > 0 && candDur > 0 && Math.abs(durSec - candDur) > 8) continue;
+          const normCand = normalizeSearchText(cleanTrackForLyrics(cand.title, "") || cand.title);
+          const sim = Math.max(
+            trigramSimilarity(normTarget, normCand),
+            levenshteinSimilarity(normTarget, normCand)
+          );
+          if (sim >= 0.7 && sim > bestSim) {
+            bestSim = sim;
+            best = cand;
+          }
+        }
+        if (best) {
+          saveCachedYouTubeVideo(best.id, {
+            videoId: ytItem.youtubeVideoId,
+            title: ytItem.rawYtTitle || ytItem.title,
+            channelTitle: ytItem.rawYtChannel || ytItem.artist,
+          });
+          return {
+            matched: {
+              ...best,
+              language: allowedSet.has(best.language) ? best.language : ytItem.language,
+              youtubeVideoId: ytItem.youtubeVideoId,
+              rawYtTitle: ytItem.rawYtTitle || ytItem.title,
+              rawYtChannel: ytItem.rawYtChannel || ytItem.artist,
+              trendingOnYouTube: true,
+              chartRank: ytItem.chartRank,
+            },
+            ytItem,
+          };
+        }
+        return { matched: null, ytItem };
+      })
+    );
+
+    resList.forEach((r) => {
+      if (r.status !== "fulfilled") return;
+      if (r.value.matched) ytMatched.push(r.value.matched);
+      else ytUnmatched.push(r.value.ytItem);
+    });
+  }
+
+  // Merge Apple songs/albums + matched YT items; dual-chart overlap gets rank bonus
+  const appleAll = [...(appleRes.songs || []), ...(appleRes.albums || [])];
+  const ytMatchKeys = new Set(
+    ytMatched.map((s) => `${normalizeSearchText(s.title)}::${normalizeSearchText(cleanArtistForLyrics(s.artist))}`)
+  );
+  const scoredPool = [];
+  const seenKeys = new Set();
+
+  picks.forEach((p, idx) => {
+    const k = `${normalizeSearchText(p.title)}::${normalizeSearchText(cleanArtistForLyrics(p.artist))}`;
+    seenKeys.add(k);
+    scoredPool.push({ item: p, rankScore: -1000 + idx });
+  });
+
+  appleAll.forEach((a) => {
+    const k = `${normalizeSearchText(a.title)}::${normalizeSearchText(cleanArtistForLyrics(a.artist))}`;
+    if (seenKeys.has(k)) return;
+    seenKeys.add(k);
+    const inBothBonus = ytMatchKeys.has(k) ? -25 : 0;
+    const matchedYt = ytMatchKeys.has(k) ? ytMatched.find((y) => `${normalizeSearchText(y.title)}::${normalizeSearchText(cleanArtistForLyrics(y.artist))}` === k) : null;
+    scoredPool.push({
+      item: matchedYt
+        ? { ...a, youtubeVideoId: matchedYt.youtubeVideoId, trendingOnYouTube: true }
+        : a,
+      rankScore: (Number(a.chartRank) || 50) + inBothBonus,
+    });
+  });
+
+  ytMatched.forEach((y) => {
+    const k = `${normalizeSearchText(y.title)}::${normalizeSearchText(cleanArtistForLyrics(y.artist))}`;
+    if (seenKeys.has(k)) return;
+    seenKeys.add(k);
+    scoredPool.push({ item: y, rankScore: Number(y.chartRank) || 50 });
+  });
+
+  scoredPool.sort((a, b) => a.rankScore - b.rankScore);
+
+  return {
+    mergedTop20: scoredPool.map((x) => x.item).slice(0, 20),
+    ytUnmatched: ytUnmatched.slice(0, 20),
+  };
+}
+
+async function fetchBecauseYouPlayedAlbums(lastPlay, allowedLangs) {
+  if (!lastPlay) return [];
+  const albums = [];
+  if (lastPlay.artistId) {
+    const raw = await lookupItunesCached({
+      id: lastPlay.artistId,
+      entity: "album",
+      country: "IN",
+      limit: "25",
+    }).catch(() => []);
+    (raw || []).forEach((r) => {
+      if (r.wrapperType === "collection" && String(r.collectionId) !== String(lastPlay.collectionId || "")) {
+        const mapped = normalizeAlbumResultFromItunes(r, "IN");
+        if (mapped) albums.push(mapped);
+      }
+    });
+  }
+
+  const artistName = cleanArtistForLyrics(lastPlay.artist) || lastPlay.artist;
+  const dz = await deezerJsonpCached(`/search/artist?q=${encodeURIComponent(artistName)}&limit=1`).catch(() => null);
+  const dzId = dz?.data?.[0]?.id;
+  if (dzId) {
+    const rel = await deezerJsonpCached(`/artist/${dzId}/related`).catch(() => null);
+    const relArtists = (rel?.data || []).slice(0, 4);
+    const relRes = await Promise.allSettled(
+      relArtists.map((ra) =>
+        searchValidItunesAlbums(ra.name, { country: "IN", limit: 6, allowedLangs })
+      )
+    );
+    relRes.forEach((r) => {
+      if (r.status === "fulfilled") albums.push(...r.value);
+    });
+  }
+
+  if (albums.length < 3 && artistName) {
+    const fallback = await searchValidItunesAlbums(artistName, { country: "IN", limit: 10, allowedLangs });
+    albums.push(...fallback);
+  }
+
+  return filterValidAlbums(albums, { allowedLangs }).slice(0, 15);
+}
+
+async function fetchNewAlbumsForHome(allowedLangs) {
+  const lists = await Promise.all(
+    allowedLangs.slice(0, 3).map(async (lang) => {
+      const country = getCountryForLanguage(lang);
+      const [a1, a2] = await Promise.all([
+        searchValidItunesAlbums(`${lang} movie 2026`, { country, limit: 12, allowedLangs: [lang] }),
+        searchValidItunesAlbums(`${lang} album 2026`, { country, limit: 12, allowedLangs: [lang] }),
+      ]);
+      return [...a1, ...a2];
+    })
+  );
+  const combined = filterValidAlbums(lists.flat(), { allowedLangs });
+  combined.sort((a, b) => {
+    const ta = a.releaseDate ? Date.parse(a.releaseDate) || 0 : 0;
+    const tb = b.releaseDate ? Date.parse(b.releaseDate) || 0 : 0;
+    return tb - ta;
+  });
+  return combined.slice(0, 15);
+}
+
+async function fetchTeluguDubbedHits() {
+  const [alb1, alb2, tracks] = await Promise.all([
+    searchValidItunesAlbums("Telugu Version", { country: "IN", limit: 12, allowedLangs: ["Telugu"] }),
+    searchValidItunesAlbums("Telugu Dubbed", { country: "IN", limit: 12, allowedLangs: ["Telugu"] }),
+    searchItunes("Telugu Version", {
+      country: "IN",
+      filterLanguage: "Telugu",
+      limit: 15,
+      timeoutMs: SEARCH_TIMEOUT_MS,
+      logContext: "TeluguDubbed",
+    }).catch(() => []),
+  ]);
+
+  const dubbedAlbs = [...alb1, ...alb2].filter((a) => a.dubbed);
+  const dubbedSongs = (tracks || []).filter((s) => s.dubbed);
+  const merged = [...dubbedAlbs, ...dubbedSongs];
+  if (merged.length >= MIN_HOME_ITEMS) return merged.slice(0, 15);
+  return filterValidAlbums([...alb1, ...alb2], { allowedLangs: ["Telugu"] }).map((a) => ({
+    ...a,
+    dubbed: true,
+  })).slice(0, 15);
+}
+
+async function fetchMadeForYouItems(topType, allowedLangs) {
+  const topArtists = (computeTasteProfile().topArtists || []).filter((a) =>
+    isArtistInSelectedLanguages(a, new Set(allowedLangs))
+  );
+  const typeKw =
+    topType.id === "love" ? "love romantic" : topType.id === "mass" ? "mass beats" : topType.label.toLowerCase();
+
+  const seedPools = [...topArtists.slice(0, 2)];
+  allowedLangs.slice(0, 2).forEach((l) => {
+    const pool = topType.id === "melody" ? MELODY_SINGERS_BY_LANG[l] : SEED_ARTISTS_BY_LANG[l];
+    if (pool && pool[0]) seedPools.push(pool[0]);
+  });
+
+  const albs = [];
+  const songs = [];
+  await Promise.allSettled(
+    [...new Set(seedPools)].slice(0, 3).map(async (artist) => {
+      const langGuess = getArtistLanguages(artist).find((l) => allowedLangs.includes(l)) || allowedLangs[0];
+      const c = getCountryForLanguage(langGuess);
+      const [aRes, sRes] = await Promise.all([
+        searchValidItunesAlbums(`${artist} ${typeKw}`, {
+          country: c,
+          limit: 6,
+          allowRemix: topType.id === "dj",
+          allowedLangs,
+        }),
+        searchItunes(`${artist} ${typeKw}`, {
+          country: c,
+          filterLanguage: langGuess,
+          limit: 10,
+          timeoutMs: SEARCH_TIMEOUT_MS,
+          logContext: `MadeForYou-${topType.id}`,
+        }).catch(() => []),
+      ]);
+      albs.push(...aRes);
+      songs.push(...filterByLanguages(sRes, allowedLangs));
+    })
+  );
+
+  return interleaveSongs([albs.slice(0, 8), songs.slice(0, 12)]).slice(0, 18);
+}
+
+function buildAlbumCardElement(album) {
+  const card = document.createElement("article");
+  card.className = "album-card";
+
+  const trigger = document.createElement("button");
+  trigger.type = "button";
+  trigger.className = "album-card-trigger";
+  trigger.addEventListener("click", () => openAlbumPage(album));
+
+  const artWrap = document.createElement("div");
+  artWrap.className = "square-art-wrap";
+
+  const img = document.createElement("img");
+  artWrap.appendChild(img);
+  bindCoverElement(img, artWrap, album, { size: 600 });
+
+  const titleEl = document.createElement("h3");
+  titleEl.className = "card-title";
+  titleEl.textContent = album.title;
+
+  const metaEl = document.createElement("p");
+  metaEl.className = "card-artist";
+  const parts = [album.artist, album.year].filter(Boolean);
+  metaEl.textContent = parts.join(" • ");
+
+  trigger.append(artWrap, titleEl, metaEl);
+  card.appendChild(trigger);
+
+  if (album.dubbed || album.editorsPick) {
+    const badges = document.createElement("div");
+    badges.className = "card-badges-row";
+    if (album.editorsPick) {
+      const ep = document.createElement("span");
+      ep.className = "editors-pick-badge";
+      ep.textContent = "Editor's pick";
+      badges.appendChild(ep);
+    }
+    if (album.dubbed) {
+      const db = document.createElement("span");
+      db.className = "dubbed-badge";
+      db.textContent = "Dubbed";
+      badges.appendChild(db);
+    }
+    card.appendChild(badges);
+  }
+  return card;
+}
+
+function buildYouTubePlaylistAlbumCard(pl) {
+  const card = document.createElement("article");
+  card.className = "album-card is-yt-playlist-card";
+
+  const trigger = document.createElement("button");
+  trigger.type = "button";
+  trigger.className = "album-card-trigger";
+  trigger.addEventListener("click", () => openYouTubePlaylistPage(pl));
+
+  const thumbWrap = document.createElement("div");
+  thumbWrap.className = "yt-album-thumb-wrap";
+  const img = document.createElement("img");
+  attachLazyFadeImg(img, pl.youtubeThumb || pl.artwork, { alt: pl.title });
+  thumbWrap.appendChild(img);
+
+  const titleEl = document.createElement("h3");
+  titleEl.className = "card-title";
+  titleEl.textContent = pl.title;
+
+  const metaEl = document.createElement("p");
+  metaEl.className = "card-artist";
+  metaEl.textContent = `${pl.channelTitle || "YouTube"} • ${pl.trackCount || (pl.tracks || []).length} songs`;
+
+  const badges = document.createElement("div");
+  badges.className = "card-badges-row";
+  const ytBadge = document.createElement("span");
+  ytBadge.className = "yt-badge";
+  ytBadge.textContent = "YouTube";
+  badges.appendChild(ytBadge);
+
+  trigger.append(thumbWrap, titleEl, metaEl, badges);
+  card.appendChild(trigger);
+  return card;
+}
+
+async function openYouTubePlaylistPage(pl, { fromRestore = false } = {}) {
+  if (!pl) return;
+  const tracks = Array.isArray(pl.tracks) ? pl.tracks : [];
+  const token = ++state.playlistPageState.token;
+  const recipe = {
+    id: pl.id || `ytpl_${pl.playlistId}`,
+    sourceType: "youtube-playlist",
+    title: pl.title || "YouTube Playlist",
+    sub: `${pl.channelTitle || "YouTube"} • ${tracks.length} songs`,
+  };
+  const headerCover = { url: pl.youtubeThumb || pl.artwork || "", isYt: true };
+  state.playlistPageState.recipe = recipe;
+  state.playlistPageState.language = pl.language || "Telugu";
+  state.playlistPageState.songs = tracks;
+  state.playlistPageState.offset = 0;
+  state.playlistPageState.chosenCover = headerCover;
+  state.playlistPageState.customPlaylist = pl;
+
+  if (!fromRestore) {
+    pushScreenToStack({
+      type: "playlist",
+      params: { recipeId: recipe.id, language: recipe.language, chosenCover: headerCover, ytPlaylistAlbum: pl },
+    });
+  } else {
+    syncOverlayVisibility();
+  }
+
+  if (token !== state.playlistPageState.token) return;
+  dom.playlistPageTitle.textContent = recipe.title;
+  dom.playlistPageSub.textContent = `${pl.channelTitle || "YouTube"} • ${tracks.length} songs • YouTube`;
+  renderPlaylistSingleCoverInto(dom.playlistCollage, recipe.title, headerCover);
+  dom.playlistLoadMoreWrap.hidden = true;
+  dom.playlistEmpty.hidden = tracks.length > 0;
+  renderAlbumTrackList(dom.playlistTracksList, tracks, { sequentialNumbers: true });
 }
 
 async function openMoodPlaylistPage(
@@ -5217,6 +6034,94 @@ function createArtistsDisplayRow(section, title, artistItems, chipLang = state.s
   row.appendChild(fragment);
 }
 
+function renderMoodCardsRowInto(section, recipes, lang, songsMap = null) {
+  const row = section.querySelector(".horiz-row");
+  if (!row) return;
+  row.innerHTML = "";
+
+  const allowedLangs = getActiveHomeAllowedLanguages(lang);
+  const isLoadedMap = songsMap !== null && typeof songsMap === "object";
+  const usedCoverUrls = getUsedMoodCoverUrlsOnScreen(section);
+  const fragment = document.createDocumentFragment();
+  let visibleCount = 0;
+
+  recipes.forEach((recipe) => {
+    const rawList = isLoadedMap ? songsMap[recipe.id] : null;
+    const songsForCard = Array.isArray(rawList)
+      ? recipe.sourceType === "youtube"
+        ? rawList
+        : filterByLanguages(rawList, allowedLangs)
+      : [];
+
+    if (isLoadedMap && recipe.sourceType !== "youtube") {
+      const minRequired =
+        recipe.sourceType === "classics"
+          ? MIN_HOME_ITEMS
+          : recipe.sourceType === "custom"
+            ? CUSTOM_PLAYLIST_MIN_SONGS
+            : recipe.minSongs || ITUNES_PLAYLIST_MIN_SONGS;
+      if (songsForCard.length < minRequired) {
+        state.hiddenMoodCards.push({
+          id: recipe.id,
+          title: recipe.title,
+          language: lang,
+          surviving: songsForCard.length,
+          required: minRequired,
+        });
+        return;
+      }
+    }
+
+    const coverObj = selectPlaylistSingleCover(recipe, songsForCard, lang, usedCoverUrls, 300);
+    if (coverObj.url && !coverObj.url.startsWith("data:image/svg")) {
+      usedCoverUrls.add(normalizeCoverKey(coverObj.url));
+    }
+
+    const card = document.createElement("button");
+    card.type = "button";
+    card.className = "mood-card";
+    card.dataset.moodId = recipe.id;
+    if (coverObj.url && !coverObj.url.startsWith("data:image/svg")) {
+      card.dataset.coverUrl = coverObj.url;
+    }
+
+    const coverBox = document.createElement("div");
+    coverBox.className = "mood-cover-box";
+    renderPlaylistSingleCoverInto(coverBox, recipe.title, coverObj);
+
+    const meta = document.createElement("div");
+    meta.className = "mood-card-meta";
+    const title = document.createElement("h3");
+    title.className = "mood-card-title";
+    title.textContent = recipe.title;
+    const sub = document.createElement("p");
+    sub.className = "mood-card-sub";
+    sub.textContent = recipe.sub;
+
+    meta.append(title, sub);
+    card.append(coverBox, meta);
+    card.addEventListener("click", () =>
+      openMoodPlaylistPage(recipe.id, lang, {
+        chosenCover: coverObj,
+        customPlaylist: recipe.customEntry || null,
+        initialSongs: songsForCard,
+      })
+    );
+    fragment.appendChild(card);
+    visibleCount += 1;
+  });
+
+  // Group rows (like Chill Cheddam!) need at least 3 cards, otherwise remove the whole group
+  if (isLoadedMap && visibleCount < MIN_HOME_ITEMS) {
+    section.remove();
+    return;
+  }
+
+  section.hidden = false;
+  row.appendChild(fragment);
+  section.dataset.hasRenderedContent = "1";
+}
+
 function buildHomeDescriptors(chipLang) {
   const taste = computeTasteProfile();
   const allowedLangs = getActiveHomeAllowedLanguages(chipLang);
@@ -5227,22 +6132,31 @@ function buildHomeDescriptors(chipLang) {
       : allowedSet.has(taste.topLanguage)
         ? taste.topLanguage
         : allowedLangs[0];
+  const langLabel = chipLang === "All" ? allowedLangs.join(" • ") : chipLang;
   const lastPlay = filterByLanguages(state.history, allowedLangs)[0] || null;
-  const lastFav = filterByLanguages(state.favorites, allowedLangs)[0] || null;
-  const hasSelectedHistory = filterByLanguages(state.history, allowedLangs).length > 0;
-  const moodHint = hasSelectedHistory ? detectDominantMoodFromHistory() : null;
-  const eraDecade = hasSelectedHistory ? detectPreferredEraDecade() : null;
+  const topType = computeTopSongType(allowedLangs);
   const titles = MOOD_ROW_TITLES[chipLang] || MOOD_ROW_TITLES.All;
+
+  let sharedTrendingPromise = null;
+  const getSharedTrending = () => {
+    if (!sharedTrendingPromise) {
+      sharedTrendingPromise = fetchUnifiedTrending(allowedLangs);
+    }
+    return sharedTrendingPromise;
+  };
 
   const descriptors = [];
 
-  // 1. Recently played (ONLY row showing songs from every language unfiltered; hidden if empty)
+  // 1. Recently played (songs, existing rules — always all languages unfiltered)
   const recentSongs = getRecentlyPlayedDisplaySongs(15);
   if (recentSongs.length > 0) {
     descriptors.push({
       key: "recently-played",
       title: "Recently played",
       kind: "static-songs",
+      minItems: 1,
+      skipLangFilter: true,
+      items: recentSongs,
       songs: recentSongs,
       onSeeAll: () => openRecentSeeAllSheet(),
     });
@@ -5251,228 +6165,125 @@ function buildHomeDescriptors(chipLang) {
       key: "pick-artists",
       title: "Pick your favorite artists",
       kind: "pick-artists",
+      minItems: 1,
+      skipLangFilter: true,
     });
   }
 
-  // 2. "Because you played <last song>" (latest played song whose language is selected; skip if none)
+  // 2. "Made for you: <top type>" (only when history exists in selected languages)
+  if (topType) {
+    descriptors.push({
+      key: `made-for-you:${topType.id}:${chipLang}:${allowedLangs.join("+")}`,
+      title: `Made for you: ${topType.label}`,
+      kind: "lazy-mixed",
+      minItems: MIN_HOME_ITEMS,
+      loader: async () => fetchMadeForYouItems(topType, allowedLangs),
+    });
+  }
+
+  // 3. "Trending <language>" (Editor's picks + merged Apple RSS + matched YT top 20)
+  descriptors.push({
+    key: `trending:${chipLang}:${allowedLangs.join("+")}`,
+    title: `Trending ${langLabel}`,
+    kind: "lazy-mixed",
+    minItems: MIN_HOME_ITEMS,
+    onSeeAll: () => openCategorySheet("trending", chipLang),
+    loader: async () => {
+      const res = await getSharedTrending();
+      return res.mergedTop20 || [];
+    },
+  });
+
+  // Unmatched YouTube chart items -> separate "Trending on YouTube" row
+  descriptors.push({
+    key: `trending-yt:${chipLang}:${allowedLangs.join("+")}`,
+    title: "Trending on YouTube",
+    subtitleLabel: "YouTube IN chart",
+    kind: "lazy-songs",
+    minItems: MIN_HOME_ITEMS,
+    loader: async () => {
+      const res = await getSharedTrending();
+      return res.ytUnmatched || [];
+    },
+  });
+
+  // 4. "Because you played <last played album>" (artistId albums + related artists' albums)
   if (lastPlay) {
+    const albumOrTitle = lastPlay.album || cleanTrackForLyrics(lastPlay.title, "") || lastPlay.title;
     descriptors.push({
-      key: `played:${lastPlay.id}:${chipLang}`,
-      title: `Because you played ${cleanTrackForLyrics(lastPlay.title, "") || lastPlay.title}`,
-      kind: "lazy-songs",
-      onSeeAll: () =>
-        openArtistPage({
-          name: cleanArtistForLyrics(lastPlay.artist) || lastPlay.artist,
-          artistId: lastPlay.artistId || "",
-        }),
-      loader: async () => {
-        const collected = [];
-        if (lastPlay.collectionId) {
-          const albRes = await lookupItunesAlbumFull(lastPlay.collectionId).catch(() => []);
-          albRes
-            .filter((r) => r.wrapperType === "track" && r.trackId && String(r.trackId) !== lastPlay.id)
-            .forEach((r) => collected.push(mapItunesRawTrack(r, lastPlay.language)));
-        }
-        const primaryArtist = cleanArtistForLyrics(lastPlay.artist) || lastPlay.artist;
-        const artistTracks = await searchItunes(primaryArtist, {
-          country: getCountryForLanguage(lastPlay.language || guessArtistLanguage(primaryArtist) || effectiveLang),
-          filterLanguage: "All",
-          limit: 15,
-          timeoutMs: SEARCH_TIMEOUT_MS,
-        }).catch(() => []);
-        const filtered = filterByLanguages(
-          interleaveSongs([collected, artistTracks]).filter((s) => s.id !== lastPlay.id),
-          allowedLangs
-        );
-        return filterOutRecent20(filtered).slice(0, 15);
-      },
+      key: `because-album:${lastPlay.id}:${chipLang}`,
+      title: `Because you played ${albumOrTitle}`,
+      kind: "lazy-albums",
+      minItems: MIN_HOME_ITEMS,
+      loader: async () => fetchBecauseYouPlayedAlbums(lastPlay, allowedLangs),
     });
   }
 
-  // 3. "More like <top artist>" (uses only artists in selected languages; skip if none)
-  const seedTopArtist =
-    taste.topArtists.find((artistName) => isArtistInSelectedLanguages(artistName, allowedSet)) ||
-    state.pickedArtists.find((artistName) => isArtistInSelectedLanguages(artistName, allowedSet)) ||
-    (lastPlay && cleanArtistForLyrics(lastPlay.artist)) ||
-    "";
-  if (seedTopArtist) {
+  // 5. "New <language> albums"
+  descriptors.push({
+    key: `new-albums:${chipLang}:${allowedLangs.join("+")}`,
+    title: `New ${langLabel} albums`,
+    kind: "lazy-albums",
+    minItems: MIN_HOME_ITEMS,
+    onSeeAll: () => openCategorySheet("new", chipLang),
+    loader: async () => fetchNewAlbumsForHome(allowedLangs),
+  });
+
+  // 6. "Telugu dubbed hits" (when Telugu is selected)
+  if (allowedSet.has("Telugu")) {
     descriptors.push({
-      key: `more-like:${seedTopArtist}:${chipLang}`,
-      title: `More like ${seedTopArtist}`,
-      kind: "lazy-songs",
-      onSeeAll: () => openArtistPage({ name: seedTopArtist }),
-      loader: async () => {
-        const dzSearch = await deezerJsonpCached(
-          `/search/artist?q=${encodeURIComponent(seedTopArtist)}&limit=1`
-        ).catch(() => null);
-        const dzId = dzSearch?.data?.[0]?.id;
-        let relatedList = [];
-        if (dzId) {
-          const relRes = await deezerJsonpCached(`/artist/${dzId}/related`).catch(() => null);
-          relatedList = Array.isArray(relRes?.data)
-            ? relRes.data.filter((rel) => isArtistInSelectedLanguages(rel.name, allowedSet)).slice(0, 7)
-            : [];
-        }
-        if (relatedList.length > 0) {
-          const topLists = await Promise.all(
-            relatedList.map(async (rel) => {
-              const relLang = getArtistLanguages(rel.name).find((l) => allowedSet.has(l)) || "";
-              const dzTop = relLang
-                ? await deezerJsonpCached(`/artist/${rel.id}/top?limit=3`)
-                    .then((res) => (res?.data || []).slice(0, 3).map((t) => mapDeezerRawTrack(t, null, relLang)))
-                    .catch(() => [])
-                : [];
-              if (dzTop.length > 0) return dzTop;
-              return searchItunes(rel.name, {
-                country: getCountryForLanguage(relLang || effectiveLang),
-                filterLanguage: "All",
-                limit: 3,
-                skipGenreFilter: true,
-                timeoutMs: SEARCH_TIMEOUT_MS,
-              }).catch(() => []);
-            })
-          );
-          const mixed = filterOutRecent20(
-            filterByLanguages(interleaveSongs(topLists), allowedLangs)
-          ).slice(0, 20);
-          if (mixed.length >= 5) return mixed;
-        }
-        const artistItunes = await searchItunes(seedTopArtist, {
-          country: getCountryForLanguage(getArtistLanguages(seedTopArtist).find((l) => allowedSet.has(l)) || effectiveLang),
-          filterLanguage: "All",
-          limit: 15,
-          timeoutMs: SEARCH_TIMEOUT_MS,
-        }).catch(() => []);
-        return filterOutRecent20(filterByLanguages(artistItunes, allowedLangs)).slice(0, 15);
-      },
+      key: `telugu-dubbed:${chipLang}`,
+      title: "Telugu dubbed hits",
+      kind: "lazy-mixed",
+      minItems: MIN_HOME_ITEMS,
+      loader: async () => fetchTeluguDubbedHits(),
     });
   }
 
-  // Conditional personalized mood/fav/era rows
-  const ytLikedPool = Array.isArray(state.ytImported?.likedSongs)
-    ? state.ytImported.likedSongs
-    : [];
-  const ytRowSongs = filterByLanguages(ytLikedPool, allowedLangs);
-  if (ytRowSongs.length > 0) {
-    descriptors.push({
-      key: `yt-likes:${chipLang}:${state.ytImported?.importedAt || 0}`,
-      title: "From your YouTube likes",
-      subtitleLabel: "Imported from your YouTube account",
-      kind: "static-songs",
-      songs: ytRowSongs.slice(0, 20),
-    });
+  // 7. "DJ albums" and "Folk albums" (YouTube playlists up to 12 each from seed-playlists.json)
+  descriptors.push({
+    key: `dj-albums:${chipLang}:${allowedLangs.join("+")}`,
+    title: "DJ albums",
+    subtitleLabel: "YouTube Playlists",
+    kind: "lazy-yt-playlists",
+    skipLangFilter: false,
+    minItems: MIN_HOME_ITEMS,
+    loader: async () => {
+      await loadSeedPlaylistsJson();
+      return getYouTubePlaylistAlbumsFromSeed("dj", allowedLangs);
+    },
+  });
 
-    const ytSeed = ytRowSongs[0];
-    const ytSeedArtist = cleanArtistForLyrics(ytSeed.artist) || ytSeed.artist;
-    const ytSeedTitle = cleanTrackForLyrics(ytSeed.title, "") || ytSeed.title;
-    descriptors.push({
-      key: `yt-because:${ytSeed.id}:${chipLang}`,
-      title: `Because you liked ${ytSeedTitle} on YouTube`,
-      subtitleLabel: "Imported from your YouTube account",
-      kind: "lazy-songs",
-      onSeeAll: () => openArtistPage({ name: ytSeedArtist, artistId: ytSeed.artistId || "" }),
-      loader: async () => {
-        const collected = [];
-        if (ytSeed.collectionId) {
-          const albRes = await lookupItunesAlbumFull(ytSeed.collectionId).catch(() => []);
-          albRes
-            .filter((r) => r.wrapperType === "track" && r.trackId && String(r.trackId) !== ytSeed.id)
-            .forEach((r) => collected.push(mapItunesRawTrack(r, ytSeed.language)));
-        }
-        const artistHits = await searchItunes(ytSeedArtist, {
-          country: getCountryForLanguage(ytSeed.language || effectiveLang),
-          filterLanguage: "All",
-          limit: 15,
-          timeoutMs: SEARCH_TIMEOUT_MS,
-        }).catch(() => []);
-        const filtered = filterByLanguages(
-          interleaveSongs([collected, artistHits]).filter((s) => s.id !== ytSeed.id),
-          allowedLangs
-        );
-        return filterOutRecent20(filtered).slice(0, 15);
-      },
-    });
-  }
+  descriptors.push({
+    key: `folk-albums:${chipLang}:${allowedLangs.join("+")}`,
+    title: "Folk albums",
+    subtitleLabel: "YouTube Playlists",
+    kind: "lazy-yt-playlists",
+    skipLangFilter: false,
+    minItems: MIN_HOME_ITEMS,
+    loader: async () => {
+      await loadSeedPlaylistsJson();
+      return getYouTubePlaylistAlbumsFromSeed("folk", allowedLangs);
+    },
+  });
 
-  if (moodHint) {
-    const moodRecipe = MOOD_RECIPES.find((r) => r.id === moodHint.id);
-    if (moodRecipe) {
-      descriptors.push({
-        key: `your-mood:${moodHint.id}:${chipLang}:${allowedLangs.join("+")}`,
-        title: moodHint.label,
-        kind: "lazy-songs",
-        onSeeAll: () => openMoodPlaylistPage(moodRecipe.id, chipLang),
-        loader: async () => {
-          const songs = await fetchMoodPlaylistTracks(moodRecipe, chipLang, {
-            limit: 15,
-            allowedLanguages: allowedLangs,
-          });
-          return filterOutRecent20(filterByLanguages(songs, allowedLangs)).slice(0, 15);
-        },
-      });
-    }
-  }
+  // 8. "Classics" (from classics.json, 7d cache, hidden under 3)
+  descriptors.push({
+    key: `classics:${chipLang}:${allowedLangs.join("+")}`,
+    title: "Classics",
+    kind: "lazy-albums",
+    minItems: MIN_HOME_ITEMS,
+    loader: async () => fetchClassicsAlbums(allowedLangs),
+  });
 
-  if (lastFav) {
-    const favArtist = cleanArtistForLyrics(lastFav.artist) || lastFav.artist;
-    descriptors.push({
-      key: `liked:${lastFav.id}:${chipLang}`,
-      title: `Because you liked ${cleanTrackForLyrics(lastFav.title, "") || lastFav.title}`,
-      kind: "lazy-songs",
-      onSeeAll: () => openArtistPage({ name: favArtist, artistId: lastFav.artistId || "" }),
-      loader: async () => {
-        const hits = await searchItunes(favArtist, {
-          country: getCountryForLanguage(lastFav.language || effectiveLang),
-          filterLanguage: chipLang !== "All" ? chipLang : "All",
-          limit: 15,
-          timeoutMs: SEARCH_TIMEOUT_MS,
-        }).catch(() => []);
-        return filterOutRecent20(
-          filterByLanguages(hits.filter((h) => h.id !== lastFav.id), allowedLangs)
-        ).slice(0, 15);
-      },
-    });
-  }
-
-  if (eraDecade) {
-    descriptors.push({
-      key: `era:${eraDecade}:${effectiveLang}:${chipLang}`,
-      title: `From the ${eraDecade}s`,
-      kind: "lazy-songs",
-      onSeeAll: () =>
-        openMoodPlaylistPage(eraDecade < 2000 ? "90s" : "2000s-love", chipLang),
-      loader: async () => {
-        const res = await searchItunes(`${effectiveLang} ${eraDecade}s hits`, {
-          country: getCountryForLanguage(effectiveLang),
-          filterLanguage: effectiveLang,
-          limit: 15,
-          timeoutMs: SEARCH_TIMEOUT_MS,
-        }).catch(() => []);
-        const eraEnd = eraDecade + 9;
-        const yearMatched = res.filter((s) => {
-          const yr = s.releaseDate ? Number(String(s.releaseDate).slice(0, 4)) : 0;
-          return yr >= eraDecade && yr <= eraEnd;
-        });
-        const chosen = yearMatched.length >= 3 ? yearMatched : res;
-        return filterOutRecent20(filterByLanguages(chosen, allowedLangs)).slice(0, 15);
-      },
-    });
-  }
-
-  // 4. Mood cards + hand-picked playlists.json cards for the selected languages
-  const groupOrder = moodHint?.id === "sad" ? ["nostalgia", "chill", "energy"] : ["chill", "nostalgia", "energy"];
-  groupOrder.forEach((groupKey) => {
-    let groupRecipes = MOOD_RECIPES.filter((r) => r.group === groupKey);
-    if (moodHint) {
-      const idx = groupRecipes.findIndex((r) => r.id === moodHint.id);
-      if (idx > 0) {
-        groupRecipes = [groupRecipes[idx], ...groupRecipes.slice(0, idx), ...groupRecipes.slice(idx + 1)];
-      }
-    }
+  // 9. Mood cards (strict rules, Classics replaces old era cards, min 3 cards per group)
+  ["chill", "nostalgia", "energy"].forEach((groupKey) => {
+    const groupRecipes = MOOD_RECIPES.filter((r) => r.group === groupKey);
     const sectionObj = {
       key: `mood-cards:${groupKey}:${chipLang}:${allowedLangs.join("+")}`,
       title: titles[groupKey],
       kind: "lazy-mood-cards",
+      minItems: MIN_HOME_ITEMS,
       recipes: groupRecipes,
       lang: chipLang,
       loader: async () => {
@@ -5508,7 +6319,7 @@ function buildHomeDescriptors(chipLang) {
               allowedLanguages: allowedLangs,
             }).catch(() => []);
             const filtered =
-              recipe.sourceType === "youtube"
+              recipe.sourceType === "youtube" || recipe.sourceType === "classics"
                 ? songs
                 : filterByLanguages(songs, allowedLangs);
             return [recipe.id, filtered];
@@ -5520,143 +6331,6 @@ function buildHomeDescriptors(chipLang) {
     descriptors.push(sectionObj);
   });
 
-  // 4b. Dedicated YouTube seed/cache rows: DJ Songs & Folk and Janapada (NO live YT calls on Home)
-  const ytDjLang = allowedSet.has("Telugu") ? "Telugu" : effectiveLang;
-  descriptors.push({
-    key: `yt-seed-dj:${ytDjLang}:${chipLang}`,
-    title: `${ytDjLang} DJ Songs`,
-    subtitleLabel: "YouTube • Seed & 7d cache",
-    kind: "lazy-songs",
-    onSeeAll: () => openMoodPlaylistPage("dj", ytDjLang),
-    loader: async () => {
-      await loadSeedPlaylistsJson();
-      return getYouTubePlaylistFromCacheOrSeed("dj", ytDjLang).slice(0, 15);
-    },
-  });
-
-  descriptors.push({
-    key: `yt-seed-folk:${ytDjLang}:${chipLang}`,
-    title: "Folk and Janapada",
-    subtitleLabel: "YouTube • Seed & 7d cache",
-    kind: "lazy-songs",
-    onSeeAll: () => openMoodPlaylistPage("folk", ytDjLang),
-    loader: async () => {
-      await loadSeedPlaylistsJson();
-      return getYouTubePlaylistFromCacheOrSeed("folk", ytDjLang).slice(0, 15);
-    },
-  });
-
-  // 5. Trending
-  descriptors.push({
-    key: `trending:${chipLang}:${allowedLangs.join("+")}`,
-    title: "Trending",
-    kind: "lazy-songs",
-    onSeeAll: () => openCategorySheet("trending", chipLang),
-    loader: async () => {
-      const langs = chipLang === "All" ? allowedLangs.slice(0, 4) : [effectiveLang];
-      const lists = await Promise.all(
-        langs.map((l) =>
-          searchItunes(`${l} latest hits`, {
-            country: getCountryForLanguage(l),
-            filterLanguage: l,
-            limit: 15,
-            timeoutMs: SEARCH_TIMEOUT_MS,
-          }).catch(() => [])
-        )
-      );
-      return filterByLanguages(interleaveSongs(lists), allowedLangs).slice(0, 15);
-    },
-  });
-
-  // 6. New releases
-  descriptors.push({
-    key: `new:${chipLang}:${allowedLangs.join("+")}`,
-    title: "New releases",
-    kind: "lazy-songs",
-    onSeeAll: () => openCategorySheet("new", chipLang),
-    loader: async () => {
-      const langs = chipLang === "All" ? allowedLangs.slice(0, 4) : [effectiveLang];
-      const lists = await Promise.all(
-        langs.map((l) =>
-          searchItunes(`${l} new songs 2026`, {
-            country: getCountryForLanguage(l),
-            filterLanguage: l,
-            limit: 15,
-            timeoutMs: SEARCH_TIMEOUT_MS,
-          }).catch(() => [])
-        )
-      );
-      return filterByLanguages(interleaveSongs(lists), allowedLangs).slice(0, 15);
-    },
-  });
-
-  // 7. Extra discovery rows in selected languages to keep Home rich when personal rows are skipped
-  allowedLangs.slice(0, 2).forEach((lang) => {
-    descriptors.push({
-      key: `lang-picks:${lang}:${chipLang}`,
-      title: `Top ${lang} picks`,
-      kind: "lazy-songs",
-      onSeeAll: () => openCategorySheet("trending", lang),
-      loader: async () => {
-        const hits = await searchItunes(`${lang} superhits`, {
-          country: getCountryForLanguage(lang),
-          filterLanguage: lang,
-          limit: 15,
-          timeoutMs: SEARCH_TIMEOUT_MS,
-        }).catch(() => []);
-        return filterByLanguages(hits, [lang]).slice(0, 15);
-      },
-    });
-  });
-
-  // 8. Artists row (Similar artists / Top artists filtered to selected languages)
-  descriptors.push({
-    key: `artists-row:${seedTopArtist || "curated"}:${chipLang}:${allowedLangs.join("+")}`,
-    title: seedTopArtist ? "Similar artists you may like" : "Top artists",
-    kind: "lazy-artists",
-    onSeeAll: () => switchNav("artists"),
-    loader: async () => {
-      if (seedTopArtist) {
-        const dz = await deezerJsonpCached(
-          `/search/artist?q=${encodeURIComponent(seedTopArtist)}&limit=1`
-        ).catch(() => null);
-        const dzId = dz?.data?.[0]?.id;
-        if (dzId) {
-          const rel = await deezerJsonpCached(`/artist/${dzId}/related`).catch(() => null);
-          const items = Array.isArray(rel?.data) ? rel.data.slice(0, 12) : [];
-          const matchedRel = items.filter((a) => isArtistInSelectedLanguages(a.name, allowedSet));
-          if (matchedRel.length > 0) {
-            return matchedRel.map((a) => ({
-              name: a.name,
-              language: getArtistLanguages(a.name).find((l) => allowedSet.has(l)) || "",
-              deezerArtistId: String(a.id),
-              image: isValidArtistPhotoUrl(a.picture_big || a.picture_xl || a.picture_medium)
-                ? a.picture_big || a.picture_xl || a.picture_medium
-                : "",
-            }));
-          }
-        }
-      }
-      const catalog = Array.isArray(window.SSAI_ARTISTS_CATALOG)
-        ? window.SSAI_ARTISTS_CATALOG
-        : [];
-      return catalog
-        .filter((a) => (a.languages || [a.language]).some((l) => allowedSet.has(l)))
-        .slice(0, 12)
-        .map((a) => {
-          const cached = getCachedArtistMeta(a.name);
-          return {
-            name: a.name,
-            language: a.language,
-            languages: a.languages || [a.language],
-            artistId: cached?.artistId || "",
-            deezerArtistId: cached?.deezerArtistId || "",
-            image: cached?.photo || "",
-          };
-        });
-    },
-  });
-
   return descriptors;
 }
 
@@ -5665,7 +6339,6 @@ function saveHomeSnapshot(chipLang, rowsData) {
 }
 
 function loadHomeSnapshot(chipLang) {
-  // Stale-While-Revalidate: return last saved layout immediately regardless of age
   const cacheKey = `${HOME_SNAPSHOT_PREFIX}${chipLang}`;
   const mem = memoryCatalogCache.get(cacheKey);
   if (mem && Array.isArray(mem.data)) return mem.data;
@@ -5702,7 +6375,13 @@ function updateSectionWithoutScrollJump(section, updateFn) {
 }
 
 function getRowRenderSignature(kind, payload) {
-  if (kind === "songs" || kind === "lazy-songs") {
+  if (
+    kind === "songs" ||
+    kind === "lazy-songs" ||
+    kind === "lazy-mixed" ||
+    kind === "lazy-albums" ||
+    kind === "lazy-yt-playlists"
+  ) {
     return (payload || []).map((s) => s.id).join(",");
   }
   if (kind === "artists" || kind === "lazy-artists") {
@@ -5716,109 +6395,167 @@ function getRowRenderSignature(kind, payload) {
   return "";
 }
 
-const MIN_HOME_ROW_SONGS = 5;
-
-async function hydrateHomeDescriptor(
-  desc,
-  section,
-  token,
-  snapshotStore,
-  chipLang,
-  onHiddenCallback = null
+/**
+ * Unified row renderer: fetches, filters, ranks, and renders heading ONLY when at least
+ * spec.minItems (default 3) survive; otherwise removes heading, skeleton, and section completely.
+ */
+async function renderRow(
+  spec,
+  {
+    section = null,
+    token = state.homeRenderToken,
+    snapshotStore = new Map(),
+    chipLang = state.selectedLanguage,
+    onRemoved = null,
+  } = {}
 ) {
-  if (!desc.loader) return;
+  const sec =
+    section ||
+    createPlaceholderSection(
+      spec.key,
+      spec.title,
+      spec.onSeeAll,
+      spec.kind === "lazy-mood-cards"
+        ? "custom"
+        : spec.kind === "lazy-artists"
+          ? "artists"
+          : "songs",
+      spec.subtitleLabel || ""
+    );
+
+  const minRequired = typeof spec.minItems === "number" ? spec.minItems : MIN_HOME_ITEMS;
+  const allowedLangs = getActiveHomeAllowedLanguages(chipLang);
+
+  const removeEmptySection = () => {
+    sec.remove();
+    if (typeof onRemoved === "function") onRemoved();
+  };
+
+  if (spec.kind === "pick-artists") {
+    return sec;
+  }
+
+  if (spec.kind === "static-songs") {
+    const raw = spec.items || spec.songs || [];
+    const items = spec.skipLangFilter ? raw : filterByLanguages(raw, allowedLangs);
+    if (items.length < minRequired) {
+      removeEmptySection();
+      return null;
+    }
+    fillAlbumRowSection(sec, items, { chipLang, skipLangFilter: spec.skipLangFilter, minItems: minRequired });
+    snapshotStore.set(spec.key, { key: spec.key, title: spec.title, kind: "songs", items });
+    return sec;
+  }
+
+  if (!spec.loader) return sec;
+
   try {
-    const rawPayload = await desc.loader();
-    if (token !== state.homeRenderToken) return;
+    const rawPayload = await spec.loader();
+    if (token !== state.homeRenderToken) return sec;
 
-    const allowedLangs = getActiveHomeAllowedLanguages(chipLang);
-    let payload = rawPayload;
-    if (desc.kind === "lazy-songs") {
-      payload = filterByLanguages(rawPayload || [], allowedLangs);
-    }
-
-    const hadCached = section.dataset.hasRenderedContent === "1";
-    const isTooSmallOrEmpty =
-      desc.kind === "lazy-mood-cards"
-        ? Object.values(payload || {}).every((arr) => !arr || arr.length === 0)
-        : desc.kind === "lazy-songs"
-          ? !Array.isArray(payload) || payload.length < MIN_HOME_ROW_SONGS
-          : !Array.isArray(payload) || payload.length === 0;
-
-    // Never wipe out an already-rendered cached row with an empty network fallback unless it violated language filter
-    if (hadCached && isTooSmallOrEmpty && (!Array.isArray(payload) || payload.length === 0)) return;
-
-    if (isTooSmallOrEmpty) {
-      updateSectionWithoutScrollJump(section, () => {
-        if (desc.kind === "lazy-songs") {
-          fillAlbumRowSection(section, [], { chipLang });
-        } else {
-          section.hidden = true;
-        }
+    if (spec.kind === "lazy-mood-cards") {
+      renderMoodCardsRowInto(sec, spec.recipes, spec.lang, rawPayload || {});
+      if (!sec.isConnected || sec.hidden) {
+        if (typeof onRemoved === "function") onRemoved();
+        return null;
+      }
+      snapshotStore.set(spec.key, {
+        key: spec.key,
+        title: spec.title,
+        kind: "moods",
+        lang: spec.lang,
+        recipeIds: spec.recipes.map((r) => r.id),
+        songsMap: rawPayload || {},
       });
-      if (typeof onHiddenCallback === "function") onHiddenCallback();
-      return;
-    }
-
-    const nextSig = getRowRenderSignature(desc.kind, payload);
-    if (hadCached && nextSig && section.dataset.renderSig === nextSig) {
-      // Data is unchanged; refresh snapshot timestamp only without touching DOM
-      if (desc.kind === "lazy-songs") {
-        snapshotStore.set(desc.key, { key: desc.key, title: desc.title, kind: "songs", items: payload });
-      } else if (desc.kind === "lazy-mood-cards") {
-        snapshotStore.set(desc.key, {
-          key: desc.key,
-          title: desc.title,
-          kind: "moods",
-          lang: desc.lang,
-          recipeIds: desc.recipes.map((r) => r.id),
-          songsMap: payload,
-        });
-      } else if (desc.kind === "lazy-artists") {
-        snapshotStore.set(desc.key, { key: desc.key, title: desc.title, kind: "artists", items: payload });
-      }
+      sec.dataset.renderSig = getRowRenderSignature(spec.kind, rawPayload);
       saveHomeSnapshot(chipLang, [...snapshotStore.values()]);
-      return;
+      return sec;
     }
 
-    updateSectionWithoutScrollJump(section, () => {
-      if (desc.kind === "lazy-songs") {
-        fillAlbumRowSection(section, payload || [], { chipLang });
-        snapshotStore.set(desc.key, {
-          key: desc.key,
-          title: desc.title,
-          kind: "songs",
-          items: payload || [],
-        });
-      } else if (desc.kind === "lazy-mood-cards") {
-        renderMoodCardsRowInto(section, desc.recipes, desc.lang, payload || {});
-        snapshotStore.set(desc.key, {
-          key: desc.key,
-          title: desc.title,
-          kind: "moods",
-          lang: desc.lang,
-          recipeIds: desc.recipes.map((r) => r.id),
-          songsMap: payload || {},
-        });
-      } else if (desc.kind === "lazy-artists") {
-        createArtistsDisplayRow(section, desc.title, payload || [], chipLang);
-        snapshotStore.set(desc.key, {
-          key: desc.key,
-          title: desc.title,
-          kind: "artists",
-          items: payload || [],
+    let items = Array.isArray(rawPayload) ? rawPayload : [];
+    if (!spec.skipLangFilter) {
+      const allowedSet = new Set(allowedLangs);
+      items = items.filter((it) => it && it.language && allowedSet.has(it.language));
+    }
+
+    if (items.length < minRequired) {
+      removeEmptySection();
+      return null;
+    }
+
+    const nextSig = getRowRenderSignature(spec.kind, items);
+    const hadCached = sec.dataset.hasRenderedContent === "1";
+    if (hadCached && nextSig && sec.dataset.renderSig === nextSig) {
+      return sec;
+    }
+
+    updateSectionWithoutScrollJump(sec, () => {
+      if (spec.kind === "lazy-artists") {
+        createArtistsDisplayRow(sec, spec.title, items, chipLang);
+      } else {
+        fillAlbumRowSection(sec, items, {
+          chipLang,
+          skipLangFilter: spec.skipLangFilter,
+          minItems: minRequired,
         });
       }
-      section.dataset.renderSig = nextSig;
+      sec.dataset.renderSig = nextSig;
     });
 
-    if (section.hidden && typeof onHiddenCallback === "function") {
-      onHiddenCallback();
-    }
-
+    snapshotStore.set(spec.key, {
+      key: spec.key,
+      title: spec.title,
+      kind: spec.kind === "lazy-artists" ? "artists" : "songs",
+      items,
+    });
     saveHomeSnapshot(chipLang, [...snapshotStore.values()]);
+    return sec;
   } catch {
-    // Do not block rendering on any row failure
+    if (sec.dataset.hasRenderedContent !== "1") {
+      removeEmptySection();
+      return null;
+    }
+    return sec;
+  }
+}
+
+async function renderSeedFallbackRows(chipLang, allowedLangs) {
+  const seed = await loadTrendingSeedJson();
+  const allowedSet = new Set(allowedLangs);
+  const seedSongs = (seed?.appleSongs || []).filter((s) => s && allowedSet.has(s.language));
+  const seedAlbums = filterValidAlbums(seed?.appleAlbums || [], { allowedLangs });
+  const combinedTrending = [...seedSongs.slice(0, 10), ...seedAlbums.slice(0, 10)];
+
+  let renderedCount = 0;
+  if (combinedTrending.length >= MIN_HOME_ITEMS) {
+    const s = await renderRow(
+      {
+        key: `seed-trending-fallback:${chipLang}`,
+        title: "Trending",
+        kind: "static-songs",
+        minItems: MIN_HOME_ITEMS,
+        items: combinedTrending,
+      },
+      { chipLang }
+    );
+    if (s) renderedCount += 1;
+  }
+  if (seedAlbums.length >= MIN_HOME_ITEMS) {
+    const s = await renderRow(
+      {
+        key: `seed-albums-fallback:${chipLang}`,
+        title: "New albums",
+        kind: "static-songs",
+        minItems: MIN_HOME_ITEMS,
+        items: seedAlbums,
+      },
+      { chipLang }
+    );
+    if (s) renderedCount += 1;
+  }
+
+  if (renderedCount === 0 && dom.homeRows.querySelectorAll(".row-section").length === 0) {
+    dom.homeRows.innerHTML = `<div class="home-empty-state"><p class="muted-copy">Pull down to refresh</p></div>`;
   }
 }
 
@@ -5826,6 +6563,7 @@ async function renderHomeScreen({ forceRefresh = false, preserveScroll = false }
   const token = ++state.homeRenderToken;
   const chipLang = state.selectedLanguage;
   const taste = computeTasteProfile();
+  const allowedLangs = getActiveHomeAllowedLanguages(chipLang);
   const savedScroll = preserveScroll && dom.mainScroll ? dom.mainScroll.scrollTop : 0;
 
   if (state.homeRowObserver) {
@@ -5838,7 +6576,7 @@ async function renderHomeScreen({ forceRefresh = false, preserveScroll = false }
     ? chipLang === "All"
       ? `SSAI Music • Top: ${taste.topLanguage}`
       : `SSAI Music • ${chipLang} mix`
-    : "SSAI Music • Pick artists or explore moods";
+    : "SSAI Music • Albums, Trending & Mixes";
 
   const descriptors = buildHomeDescriptors(chipLang);
   const snapshotRows = !forceRefresh ? loadHomeSnapshot(chipLang) : null;
@@ -5859,7 +6597,6 @@ async function renderHomeScreen({ forceRefresh = false, preserveScroll = false }
   if (!preserveScroll || existingSections.size === 0) {
     dom.homeRows.innerHTML = "";
   } else {
-    // Remove stale sections whose keys are no longer in descriptors
     const activeKeys = new Set(descriptors.map((d) => d.key));
     existingSections.forEach((el, k) => {
       if (!activeKeys.has(k)) {
@@ -5895,7 +6632,6 @@ async function renderHomeScreen({ forceRefresh = false, preserveScroll = false }
       section.classList.add("is-entering");
     }
 
-    // Ensure sections stay in exact descriptor order even when preserveScroll reuses DOM
     if (preserveScroll) {
       const currentAtIdx = dom.homeRows.children[idx] || null;
       if (currentAtIdx !== section) {
@@ -5904,37 +6640,16 @@ async function renderHomeScreen({ forceRefresh = false, preserveScroll = false }
     }
 
     if (desc.kind === "static-songs") {
-      const staticSongs =
-        desc.key === "recently-played"
-          ? desc.songs
-          : filterByLanguages(desc.songs, getActiveHomeAllowedLanguages(chipLang));
-      const sig = getRowRenderSignature("songs", staticSongs);
-      if (section.dataset.renderSig !== sig) {
-        fillAlbumRowSection(section, staticSongs, { chipLang });
-        section.dataset.renderSig = sig;
-      }
-      snapshotMap.set(desc.key, {
-        key: desc.key,
-        title: desc.title,
-        kind: "songs",
-        items: staticSongs,
-      });
+      renderRow(desc, { section, token, snapshotStore: snapshotMap, chipLang });
     } else if (snapshotMap.has(desc.key) && section.dataset.hasRenderedContent !== "1") {
-      // Stale-while-revalidate: populate cached row immediately without waiting
       const cached = snapshotMap.get(desc.key);
-      if (cached.kind === "songs" && Array.isArray(cached.items) && cached.items.length > 0) {
-        fillAlbumRowSection(section, cached.items, { chipLang });
+      if (cached.kind === "songs" && Array.isArray(cached.items) && cached.items.length >= (desc.minItems ?? MIN_HOME_ITEMS)) {
+        fillAlbumRowSection(section, cached.items, { chipLang, skipLangFilter: desc.skipLangFilter });
         section.dataset.renderSig = getRowRenderSignature("songs", cached.items);
       } else if (cached.kind === "moods" && desc.recipes) {
         renderMoodCardsRowInto(section, desc.recipes, desc.lang, cached.songsMap || {});
         section.dataset.renderSig = getRowRenderSignature("moods", cached.songsMap || {});
-      } else if (cached.kind === "artists" && Array.isArray(cached.items) && cached.items.length > 0) {
-        createArtistsDisplayRow(section, cached.title, cached.items, chipLang);
-        section.dataset.renderSig = getRowRenderSignature("artists", cached.items);
       }
-    } else if (desc.kind === "lazy-mood-cards" && section.dataset.hasRenderedContent !== "1") {
-      // Render playlist placeholders before strict filters finish evaluating
-      renderMoodCardsRowInto(section, desc.recipes, desc.lang, null);
     }
 
     sectionsByKey.set(desc.key, section);
@@ -5944,7 +6659,6 @@ async function renderHomeScreen({ forceRefresh = false, preserveScroll = false }
     dom.mainScroll.scrollTop = savedScroll;
   }
 
-  // Load first 3 lazy rows immediately, and defer remaining rows to IntersectionObserver
   const lazyDescriptors = descriptors.filter((d) => typeof d.loader === "function");
   const immediateRows = lazyDescriptors.slice(0, 3);
   const deferredRows = lazyDescriptors.slice(3);
@@ -5955,27 +6669,49 @@ async function renderHomeScreen({ forceRefresh = false, preserveScroll = false }
     if (!nextDesc) return;
     startedKeys.add(nextDesc.key);
     const nextSec = sectionsByKey.get(nextDesc.key);
-    if (nextSec) {
+    if (nextSec && nextSec.isConnected) {
       if (state.homeRowObserver) state.homeRowObserver.unobserve(nextSec);
-      hydrateHomeDescriptor(nextDesc, nextSec, token, snapshotMap, chipLang, triggerNextDeferredRow);
+      renderRow(nextDesc, {
+        section: nextSec,
+        token,
+        snapshotStore: snapshotMap,
+        chipLang,
+        onRemoved: triggerNextDeferredRow,
+      });
     }
   };
 
   const immediatePromises = immediateRows.map((desc) => {
     const sec = sectionsByKey.get(desc.key);
     return sec
-      ? hydrateHomeDescriptor(desc, sec, token, snapshotMap, chipLang, triggerNextDeferredRow)
+      ? renderRow(desc, {
+          section: sec,
+          token,
+          snapshotStore: snapshotMap,
+          chipLang,
+          onRemoved: triggerNextDeferredRow,
+        })
       : Promise.resolve();
   });
 
+  const deferredPromises = [];
   if (deferredRows.length > 0) {
     if (snapshotMap.size >= 3 || typeof IntersectionObserver !== "function") {
-      // Snapshot already on screen: quietly revalidate deferred rows too without blocking
       deferredRows.forEach((desc) => {
         if (startedKeys.has(desc.key)) return;
         startedKeys.add(desc.key);
         const sec = sectionsByKey.get(desc.key);
-        if (sec) hydrateHomeDescriptor(desc, sec, token, snapshotMap, chipLang, triggerNextDeferredRow);
+        if (sec) {
+          deferredPromises.push(
+            renderRow(desc, {
+              section: sec,
+              token,
+              snapshotStore: snapshotMap,
+              chipLang,
+              onRemoved: triggerNextDeferredRow,
+            })
+          );
+        }
       });
     } else {
       const descByKey = new Map(deferredRows.map((d) => [d.key, d]));
@@ -5988,7 +6724,13 @@ async function renderHomeScreen({ forceRefresh = false, preserveScroll = false }
             const d = descByKey.get(key);
             if (d && !startedKeys.has(d.key)) {
               startedKeys.add(d.key);
-              hydrateHomeDescriptor(d, ioEntry.target, token, snapshotMap, chipLang, triggerNextDeferredRow);
+              renderRow(d, {
+                section: ioEntry.target,
+                token,
+                snapshotStore: snapshotMap,
+                chipLang,
+                onRemoved: triggerNextDeferredRow,
+              });
             }
           });
         },
@@ -6002,7 +6744,10 @@ async function renderHomeScreen({ forceRefresh = false, preserveScroll = false }
     }
   }
 
-  await Promise.allSettled(immediatePromises);
+  await Promise.allSettled([...immediatePromises, ...deferredPromises]);
+  if (token === state.homeRenderToken && dom.homeRows.querySelectorAll(".row-section").length === 0) {
+    await renderSeedFallbackRows(chipLang, allowedLangs);
+  }
 }
 
 function refreshHomeRecommendationsQuietly() {
@@ -6275,48 +7020,71 @@ function buildSongCardElement(song, list, index) {
   });
 
   const favBtn = createCardFavButton(song);
-  if (isYtDirect) {
+  if (isYtDirect || song.dubbed || song.editorsPick || song.trendingOnYouTube) {
     const artistRow = document.createElement("div");
     artistRow.className = "card-artist-row";
-    const ytBadge = document.createElement("span");
-    ytBadge.className = "yt-badge";
-    ytBadge.textContent = "YouTube";
-    artistRow.append(artistBtn, ytBadge);
-    card.append(trigger, artistRow, favBtn);
+    artistRow.appendChild(artistBtn);
+    card.append(trigger, artistRow);
+
+    const badges = document.createElement("div");
+    badges.className = "card-badges-row";
+    if (song.editorsPick) {
+      const ep = document.createElement("span");
+      ep.className = "editors-pick-badge";
+      ep.textContent = "Editor's pick";
+      badges.appendChild(ep);
+    }
+    if (song.dubbed) {
+      const db = document.createElement("span");
+      db.className = "dubbed-badge";
+      db.textContent = "Dubbed";
+      badges.appendChild(db);
+    }
+    if (song.trendingOnYouTube) {
+      const ty = document.createElement("span");
+      ty.className = "yt-badge";
+      ty.textContent = "Trending on YouTube";
+      badges.appendChild(ty);
+    }
+    if (isYtDirect) {
+      const ytBadge = document.createElement("span");
+      ytBadge.className = "yt-badge";
+      ytBadge.textContent = "YouTube";
+      badges.appendChild(ytBadge);
+    }
+    card.append(badges, favBtn);
   } else {
     card.append(trigger, artistBtn, favBtn);
   }
   return card;
 }
 
-function fillAlbumRowSection(section, songs, { chipLang = state.selectedLanguage } = {}) {
+function fillAlbumRowSection(
+  section,
+  items,
+  { chipLang = state.selectedLanguage, skipLangFilter = false, minItems = MIN_HOME_ITEMS } = {}
+) {
   const row = section.querySelector(".horiz-row");
   if (!row) return;
   row.innerHTML = "";
 
   const rowKey = section.dataset?.homeRowKey || "";
-  const isRecentException = rowKey === "recently-played";
+  const isRecentException = rowKey === "recently-played" || skipLangFilter;
   const allowedLangs = getActiveHomeAllowedLanguages(chipLang);
-  const sourceSongs = isRecentException
-    ? songs || []
-    : filterByLanguages(songs || [], allowedLangs);
-  const minRequired = isRecentException ? 1 : MIN_HOME_ROW_SONGS;
+  const sourceItems = isRecentException
+    ? items || []
+    : filterByLanguages(items || [], allowedLangs);
+  const minRequired = rowKey === "recently-played" ? 1 : minItems;
 
-  const displaySongs = sourceSongs.slice(0, 25);
-  if (displaySongs.length < minRequired) {
-    section.hidden = true;
+  const displayItems = sourceItems.slice(0, 25);
+  if (displayItems.length < minRequired) {
+    section.remove();
     return;
   }
 
   section.hidden = false;
   section.dataset.hasRenderedContent = "1";
-  const fragment = document.createDocumentFragment();
-
-  displaySongs.forEach((song, index) => {
-    fragment.appendChild(buildSongCardElement(song, displaySongs, index));
-  });
-
-  row.appendChild(fragment);
+  buildHomeItemRowContent(row, displayItems, { chipLang });
 }
 
 function renderPickFavoriteArtistsRow() {
@@ -9079,6 +9847,27 @@ function renderTrackList(container, songs) {
 
     const endWrap = document.createElement("div");
     endWrap.className = "track-row-end";
+
+    if (song.editorsPick) {
+      const ep = document.createElement("span");
+      ep.className = "editors-pick-badge";
+      ep.textContent = "Editor's pick";
+      endWrap.appendChild(ep);
+    }
+
+    if (song.dubbed) {
+      const db = document.createElement("span");
+      db.className = "dubbed-badge";
+      db.textContent = "Dubbed";
+      endWrap.appendChild(db);
+    }
+
+    if (song.trendingOnYouTube) {
+      const ty = document.createElement("span");
+      ty.className = "yt-badge";
+      ty.textContent = "Trending on YouTube";
+      endWrap.appendChild(ty);
+    }
 
     if (song.isYouTubeDirect && song.showYtBadge !== false) {
       const badge = document.createElement("span");
