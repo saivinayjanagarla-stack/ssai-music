@@ -95,7 +95,7 @@ const PICKED_ARTISTS_KEY = "swara_picked_artists_v3";
 const MAX_HISTORY = 200;
 
 const BROWSE_CATEGORIES = [
-  { id: "trending", title: "Trending", sub: "Top hits now", gradient: "linear-gradient(135deg, #f0508a, #b83fc9)" },
+  { id: "trending", title: "Trending", sub: "Top hits now", gradient: "linear-gradient(135deg, #F56310, #D95500)" },
   { id: "new", title: "New Releases", sub: "Fresh drops", gradient: "linear-gradient(135deg, #7c3aed, #db2777)" },
   { id: "dj", title: "DJ and Remix", sub: "Club & bass", gradient: "linear-gradient(135deg, #e11d48, #9333ea)" },
   { id: "folk", title: "Folk", sub: "Janapada & roots", gradient: "linear-gradient(135deg, #c026d3, #f97316)" },
@@ -253,12 +253,17 @@ const state = {
   ytAuthStatus: null,
   ytTokenClient: null,
   ytImported: loadImportedYouTubeData(),
+  ptrActiveRefresh: false,
+  navPillTimer: null,
+  navIconPopTimer: null,
 };
 
 const dom = {
   splashScreen: document.getElementById("splash-screen"),
   splashLogoStage: document.getElementById("splash-logo-stage"),
   splashLogoWrap: document.getElementById("splash-logo-wrap"),
+  logoHomeBtn: document.getElementById("logo-home-btn"),
+  greetingHomeBtn: document.getElementById("greeting-home-btn"),
   headerLogoImg: document.getElementById("header-logo-img"),
   greetingHeading: document.getElementById("greeting-heading"),
   headerSubtitle: document.getElementById("header-subtitle"),
@@ -355,7 +360,6 @@ const dom = {
   clearAllDataBtn: document.getElementById("clear-all-data-btn"),
 
   // Artist, Album & Category Sheets
-  mainScroll: document.querySelector(".main-scroll"),
   artistSheet: document.getElementById("artist-sheet"),
   artistBackBtn: document.getElementById("artist-back-btn"),
   artistHeroMedia: document.getElementById("artist-hero-media"),
@@ -409,7 +413,14 @@ const dom = {
   playlistLoadMoreBtn: document.getElementById("playlist-load-more-btn"),
   playlistEmpty: document.getElementById("playlist-empty"),
 
-  // Nav & Mini Player
+  // Nav, Pull-to-Refresh & Mini Player
+  mainScroll: document.getElementById("main-scroll"),
+  ptrIndicator: document.getElementById("ptr-indicator"),
+  ptrRingFill: document.getElementById("ptr-ring-fill"),
+  ptrLabel: document.getElementById("ptr-label"),
+  ptrContent: document.getElementById("ptr-content"),
+  bottomNav: document.getElementById("bottom-nav"),
+  navPillSlider: document.getElementById("nav-pill-slider"),
   navItems: document.querySelectorAll(".nav-item"),
   toast: document.getElementById("toast"),
   miniPlayer: document.getElementById("mini-player"),
@@ -566,8 +577,13 @@ function init() {
   setPlayButtonState("play");
   bindPreviewAudioEvents();
   bindEvents();
+  initPullToRefresh();
   updateLibraryUI();
   updateProfileUI();
+  updateBottomNavPill(state.activeNav, { animate: false });
+  if (typeof document !== "undefined" && document.fonts?.ready) {
+    document.fonts.ready.then(() => updateBottomNavPill(state.activeNav, { animate: false }));
+  }
 
   if (window.YT && typeof window.YT.Player === "function") {
     initYouTubePlayer();
@@ -589,6 +605,12 @@ function updateGreeting() {
 
 function bindEvents() {
   window.addEventListener("popstate", handlePopStateNavigation);
+  window.addEventListener("resize", () => {
+    updateBottomNavPill(state.activeNav, { animate: false });
+  });
+
+  dom.logoHomeBtn?.addEventListener("click", handleLogoHomeClick);
+  dom.greetingHomeBtn?.addEventListener("click", handleLogoHomeClick);
 
   dom.navItems.forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -597,17 +619,11 @@ function bindEvents() {
   });
 
   dom.headerRefreshBtn.addEventListener("click", () => {
-    memoryCatalogCache.clear();
-    clearStorageByPrefix(ITUNES_CACHE_PREFIX);
-    clearStorageByPrefix(DEEZER_CACHE_PREFIX);
-    clearStorageByPrefix(SEARCH_CACHE_PREFIX);
-    clearStorageByPrefix(LOOKUP_CACHE_PREFIX);
-    if (state.activeNav === "search" && state.searchQuery) {
-      runSearch(state.searchQuery, { forceRefresh: true });
+    if (state.activeNav === "home") {
+      triggerRefreshWithPtrAnimation("home");
     } else {
-      renderHomeScreen({ forceRefresh: true });
+      triggerRefreshWithPtrAnimation(state.activeNav);
     }
-    showToast("Refreshing music feed...");
   });
 
   dom.errorCloseBtn.addEventListener("click", hideError);
@@ -1136,6 +1152,371 @@ function handlePopStateNavigation(event) {
   }
 }
 
+const PTR_MAX_PULL = 110;
+const PTR_THRESHOLD = 70;
+const PTR_SETTLE = 56;
+const PTR_RING_CIRC = 87.96;
+
+function isReducedMotionPreferred() {
+  return Boolean(
+    typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches
+  );
+}
+
+function updateBottomNavPill(navName, { animate = true } = {}) {
+  const nav = dom.bottomNav;
+  const slider = dom.navPillSlider;
+  if (!nav || !slider) return;
+
+  const items = Array.from(dom.navItems || []);
+  const activeIdx = Math.max(
+    0,
+    items.findIndex((btn) => btn.dataset.nav === navName)
+  );
+  const activeBtn = items[activeIdx];
+  if (!activeBtn) return;
+
+  const reduced = isReducedMotionPreferred();
+  if (!animate || reduced) {
+    slider.classList.add("no-anim");
+  } else {
+    slider.classList.remove("no-anim");
+  }
+
+  const navWidth = nav.clientWidth || 336;
+  const innerWidth = Math.max(260, navWidth - 12);
+  const spanEl = activeBtn.querySelector("span");
+  const labelTextLen = (spanEl?.textContent || "").trim().length || 5;
+  const measuredSpan = spanEl?.scrollWidth || 0;
+  const estLabelW = measuredSpan > 0 ? measuredSpan : Math.ceil(labelTextLen * 8.2);
+
+  let activeWidth = Math.min(132, Math.max(88, 24 + 6 + estLabelW + 24));
+  let inactiveWidth = 48;
+  if (activeWidth + 4 * inactiveWidth + 16 > innerWidth) {
+    inactiveWidth = Math.max(44, Math.floor((innerWidth - activeWidth - 16) / 4));
+    activeWidth = Math.min(activeWidth, Math.max(78, innerWidth - 4 * inactiveWidth - 16));
+  }
+
+  items.forEach((btn, idx) => {
+    const w = idx === activeIdx ? activeWidth : inactiveWidth;
+    btn.style.width = `${w}px`;
+  });
+
+  const extraGap = Math.max(4, (innerWidth - activeWidth - 4 * inactiveWidth) / 4);
+  const targetLeft = 6 + activeIdx * (inactiveWidth + extraGap);
+  slider.style.width = `${activeWidth}px`;
+  slider.style.transform = `translate3d(${targetLeft.toFixed(1)}px, 0, 0)`;
+
+  if (!animate || reduced) {
+    slider.classList.remove("is-squashing");
+    items.forEach((btn) => btn.classList.remove("is-popping"));
+    if (!animate) {
+      requestAnimationFrame(() => slider.classList.remove("no-anim"));
+    }
+    return;
+  }
+
+  clearTimeout(state.navPillTimer);
+  clearTimeout(state.navIconPopTimer);
+  slider.classList.remove("is-squashing");
+  items.forEach((btn) => btn.classList.remove("is-popping"));
+  void slider.offsetWidth;
+  slider.classList.add("is-squashing");
+  activeBtn.classList.add("is-popping");
+
+  state.navPillTimer = setTimeout(() => {
+    slider.classList.remove("is-squashing");
+  }, 430);
+  state.navIconPopTimer = setTimeout(() => {
+    activeBtn.classList.remove("is-popping");
+  }, 380);
+}
+
+function setPtrVisual(pullPx, phase) {
+  const indicator = dom.ptrIndicator;
+  const content = dom.ptrContent;
+  const ring = dom.ptrRingFill;
+  const label = dom.ptrLabel;
+  if (!indicator || !content) return;
+
+  const reduced = isReducedMotionPreferred();
+  if (phase === "idle") {
+    indicator.classList.remove("is-ready", "is-refreshing", "is-done");
+    indicator.classList.add("is-snapping");
+    content.classList.add("is-snapping");
+    indicator.style.opacity = "0";
+    indicator.style.transform = "translate3d(0, -18px, 0)";
+    content.style.transform = "translate3d(0, 0, 0)";
+    if (ring) ring.style.strokeDashoffset = String(PTR_RING_CIRC);
+    setTimeout(() => {
+      if (!state.ptrActiveRefresh && dom.ptrIndicator?.style.opacity === "0") {
+        indicator.hidden = true;
+      }
+    }, 280);
+    return;
+  }
+
+  indicator.hidden = false;
+  indicator.classList.toggle("is-snapping", phase === "refreshing" || phase === "done");
+  content.classList.toggle("is-snapping", phase === "refreshing" || phase === "done");
+  indicator.classList.toggle("is-ready", phase === "ready");
+  indicator.classList.toggle("is-refreshing", phase === "refreshing");
+  indicator.classList.toggle("is-done", phase === "done");
+
+  const visualPull = reduced && (phase === "pulling" || phase === "ready") ? PTR_SETTLE : pullPx;
+  const progress = Math.min(1, Math.max(0, pullPx / PTR_THRESHOLD));
+  if (ring && (phase === "pulling" || phase === "ready")) {
+    ring.style.strokeDashoffset = String((PTR_RING_CIRC * (1 - progress)).toFixed(2));
+  }
+
+  const indY = reduced ? 8 : Math.min(20, Math.max(-16, visualPull - 48));
+  indicator.style.opacity = phase === "refreshing" || phase === "done" ? "1" : String(Math.min(1, progress * 1.15).toFixed(2));
+  indicator.style.transform = `translate3d(0, ${indY.toFixed(1)}px, 0)`;
+  content.style.transform = reduced ? "translate3d(0, 0, 0)" : `translate3d(0, ${visualPull.toFixed(1)}px, 0)`;
+
+  if (label) {
+    if (phase === "ready") label.textContent = "RELEASE TO REFRESH";
+    else if (phase === "refreshing") label.textContent = "REFRESHING";
+    else if (phase === "done") label.textContent = "REFRESHED";
+    else label.textContent = "PULL TO REFRESH";
+  }
+}
+
+async function reloadActiveScreenData(targetView = state.activeNav) {
+  if (targetView === "home") {
+    memoryCatalogCache.clear();
+    clearStorageByPrefix(ITUNES_CACHE_PREFIX);
+    clearStorageByPrefix(DEEZER_CACHE_PREFIX);
+    clearStorageByPrefix(SEARCH_CACHE_PREFIX);
+    clearStorageByPrefix(LOOKUP_CACHE_PREFIX);
+    clearStorageByPrefix(HOME_SNAPSHOT_PREFIX);
+    if (dom.homeRows) dom.homeRows.innerHTML = "";
+    await renderHomeScreen({ forceRefresh: true });
+    return;
+  }
+  if (targetView === "search") {
+    clearStorageByPrefix(SEARCH_CACHE_PREFIX);
+    if (state.searchQuery) {
+      await runSearch(state.searchQuery, { forceRefresh: true });
+    } else {
+      renderBrowseCategoryTiles();
+    }
+    return;
+  }
+  if (targetView === "artists") {
+    renderArtistsDirectory();
+    await new Promise((resolve) => setTimeout(resolve, 260));
+    return;
+  }
+  if (targetView === "library") {
+    updateLibraryUI();
+    await new Promise((resolve) => setTimeout(resolve, 260));
+    return;
+  }
+  if (targetView === "profile") {
+    const sess = loadSessionYouTubeToken();
+    if (sess?.accessToken && isGoogleClientConfigured()) {
+      await importYouTubeAccountSignals(sess.accessToken);
+    } else {
+      updateProfileUI();
+      await new Promise((resolve) => setTimeout(resolve, 260));
+    }
+  }
+}
+
+async function triggerRefreshWithPtrAnimation(targetView = state.activeNav) {
+  if (state.ptrActiveRefresh) return;
+  state.ptrActiveRefresh = true;
+  if (dom.mainScroll) dom.mainScroll.scrollTop = 0;
+
+  setPtrVisual(PTR_SETTLE, "refreshing");
+  try {
+    await Promise.race([
+      reloadActiveScreenData(targetView),
+      new Promise((resolve) => setTimeout(resolve, 4500)),
+    ]);
+  } catch {
+    // Keep UI resilient
+  }
+
+  setPtrVisual(PTR_SETTLE, "done");
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  state.ptrActiveRefresh = false;
+  setPtrVisual(0, "idle");
+}
+
+function initPullToRefresh() {
+  const scroller = dom.mainScroll;
+  if (!scroller) return;
+
+  let tracking = false;
+  let engaged = false;
+  let startX = 0;
+  let startY = 0;
+  let currentPull = 0;
+  let crossedThreshold = false;
+  let activePointerId = null;
+
+  const canStartAtTarget = (target) => {
+    if (
+      state.isNowPlayingOpen ||
+      state.screenStack.length > 0 ||
+      state.ptrActiveRefresh ||
+      scroller.scrollTop > 0
+    ) {
+      return false;
+    }
+    if (
+      target?.closest?.(
+        'input, textarea, select, [role="slider"], .np-seek-bar, .now-playing-screen'
+      )
+    ) {
+      return false;
+    }
+    return true;
+  };
+
+  const onMoveDelta = (dx, dy, event) => {
+    if (!tracking || state.ptrActiveRefresh) return;
+
+    if (!engaged) {
+      if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
+      if (dy <= 0 || Math.abs(dy) <= Math.abs(dx) * 1.25 || scroller.scrollTop > 0) {
+        tracking = false;
+        return;
+      }
+      engaged = true;
+    }
+
+    if (event?.cancelable) {
+      event.preventDefault();
+    }
+    currentPull = Math.min(PTR_MAX_PULL, Math.max(0, dy * 0.5));
+    const isReady = currentPull >= PTR_THRESHOLD;
+    if (isReady && !crossedThreshold) {
+      crossedThreshold = true;
+      try {
+        navigator.vibrate?.(10);
+      } catch {
+        // Ignore vibrate failures
+      }
+    } else if (!isReady) {
+      crossedThreshold = false;
+    }
+    setPtrVisual(currentPull, isReady ? "ready" : "pulling");
+  };
+
+  const finishPull = () => {
+    if (!tracking) return;
+    const wasEngaged = engaged;
+    const reachedThreshold = currentPull >= PTR_THRESHOLD;
+    tracking = false;
+    engaged = false;
+    crossedThreshold = false;
+    activePointerId = null;
+
+    if (!wasEngaged) return;
+    if (reachedThreshold) {
+      triggerRefreshWithPtrAnimation(state.activeNav);
+    } else {
+      currentPull = 0;
+      setPtrVisual(0, "idle");
+    }
+  };
+
+  // Touch events (passive:false on touchmove so overscroll never steals the gesture)
+  scroller.addEventListener(
+    "touchstart",
+    (event) => {
+      if (event.touches.length !== 1) return;
+      if (!canStartAtTarget(event.target)) return;
+      const t = event.touches[0];
+      tracking = true;
+      engaged = false;
+      currentPull = 0;
+      crossedThreshold = false;
+      startX = t.clientX;
+      startY = t.clientY;
+    },
+    { passive: true }
+  );
+
+  scroller.addEventListener(
+    "touchmove",
+    (event) => {
+      if (!tracking || event.touches.length !== 1) return;
+      const t = event.touches[0];
+      onMoveDelta(t.clientX - startX, t.clientY - startY, event);
+    },
+    { passive: false }
+  );
+
+  scroller.addEventListener("touchend", finishPull, { passive: true });
+  scroller.addEventListener("touchcancel", finishPull, { passive: true });
+
+  // Desktop mouse pointer drag fallback
+  scroller.addEventListener("pointerdown", (event) => {
+    if (event.pointerType !== "mouse" || event.button !== 0) return;
+    if (!canStartAtTarget(event.target)) return;
+    tracking = true;
+    engaged = false;
+    currentPull = 0;
+    crossedThreshold = false;
+    activePointerId = event.pointerId;
+    startX = event.clientX;
+    startY = event.clientY;
+  });
+
+  window.addEventListener("pointermove", (event) => {
+    if (!tracking || activePointerId !== event.pointerId) return;
+    onMoveDelta(event.clientX - startX, event.clientY - startY, null);
+  });
+
+  window.addEventListener("pointerup", (event) => {
+    if (activePointerId === event.pointerId) finishPull();
+  });
+
+  window.addEventListener("pointercancel", (event) => {
+    if (activePointerId === event.pointerId) finishPull();
+  });
+}
+
+function handleLogoHomeClick() {
+  const onPlainHome =
+    state.activeNav === "home" &&
+    state.screenStack.length === 0 &&
+    !state.isNowPlayingOpen;
+
+  if (!onPlainHome) {
+    if (state.isNowPlayingOpen) {
+      closeNowPlaying({ silentHistory: true });
+    }
+    state.screenStack = [];
+    if (state.activeNav === "search") {
+      resetSearchToCategories();
+      if (dom.searchInput) dom.searchInput.value = "";
+      if (dom.clearSearchBtn) dom.clearSearchBtn.hidden = true;
+    }
+    switchNav("home");
+    if (dom.mainScroll) dom.mainScroll.scrollTop = 0;
+    return;
+  }
+
+  if (dom.mainScroll) {
+    dom.mainScroll.scrollTop = 0;
+  }
+
+  const isMusicPlaying = Boolean(
+    state.currentSong && (state.isPlaying || state.playButtonState === "buffering")
+  );
+  if (isMusicPlaying) {
+    triggerRefreshWithPtrAnimation("home");
+  } else {
+    window.location.reload();
+  }
+}
+
 function switchNav(navName) {
   state.activeNav = navName;
   state.screenStack = [];
@@ -1149,6 +1530,7 @@ function switchNav(navName) {
     if (active) btn.setAttribute("aria-current", "page");
     else btn.removeAttribute("aria-current");
   });
+  updateBottomNavPill(navName, { animate: true });
 
   syncOverlayVisibility();
   if (dom.mainScroll) dom.mainScroll.scrollTop = 0;
@@ -3595,6 +3977,8 @@ async function renderHomeScreen({ forceRefresh = false, preserveScroll = false }
           desc.subtitleLabel || ""
         );
       }
+      section.style.setProperty("--row-stagger", `${Math.min(idx, 7) * 40}ms`);
+      section.classList.add("is-entering");
     }
 
     // Ensure sections stay in exact descriptor order even when preserveScroll reuses DOM
@@ -3647,9 +4031,11 @@ async function renderHomeScreen({ forceRefresh = false, preserveScroll = false }
   const immediateRows = lazyDescriptors.slice(0, 3);
   const deferredRows = lazyDescriptors.slice(3);
 
-  immediateRows.forEach((desc) => {
+  const immediatePromises = immediateRows.map((desc) => {
     const sec = sectionsByKey.get(desc.key);
-    if (sec) hydrateHomeDescriptor(desc, sec, token, snapshotMap, chipLang);
+    return sec
+      ? hydrateHomeDescriptor(desc, sec, token, snapshotMap, chipLang)
+      : Promise.resolve();
   });
 
   if (deferredRows.length > 0) {
@@ -3682,6 +4068,8 @@ async function renderHomeScreen({ forceRefresh = false, preserveScroll = false }
       });
     }
   }
+
+  await Promise.allSettled(immediatePromises);
 }
 
 function refreshHomeRecommendationsQuietly() {
@@ -5009,9 +5397,14 @@ function renderAlbumTrackList(container, tracks, { sequentialNumbers = false } =
     sub.appendChild(artistBtn);
     meta.append(titleBtn, sub);
 
+    const endWrap = document.createElement("div");
+    endWrap.className = "track-row-end";
+    endWrap.appendChild(createEqualizerElement());
+
     const durEl = document.createElement("span");
     durEl.className = "album-track-duration";
     durEl.textContent = song.durationMs > 0 ? formatTime(song.durationMs / 1000) : "";
+    endWrap.appendChild(durEl);
 
     row.addEventListener("click", (event) => {
       if (event.target.closest("button")) return;
@@ -5019,7 +5412,7 @@ function renderAlbumTrackList(container, tracks, { sequentialNumbers = false } =
     });
 
     const favBtn = createCardFavButton(song, "list-fav-btn");
-    row.append(numEl, meta, durEl, favBtn);
+    row.append(numEl, meta, endWrap, favBtn);
     fragment.appendChild(row);
   });
 
@@ -6579,6 +6972,8 @@ function renderTrackList(container, songs) {
       endWrap.appendChild(badge);
     }
 
+    endWrap.appendChild(createEqualizerElement());
+
     const durEl = document.createElement("span");
     durEl.className = "album-track-duration";
     durEl.textContent = song.durationMs > 0 ? formatTime(song.durationMs / 1000) : "";
@@ -7960,12 +8355,56 @@ function classifyYouTubeError(status, data) {
   };
 }
 
+function isLowEndDevice() {
+  if (typeof window === "undefined") return false;
+  const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+  const lowCores =
+    typeof navigator?.hardwareConcurrency === "number" && navigator.hardwareConcurrency <= 4;
+  const lowMem = typeof navigator?.deviceMemory === "number" && navigator.deviceMemory <= 4;
+  return Boolean(reduced || lowCores || lowMem);
+}
+
+function createEqualizerElement() {
+  const eq = document.createElement("span");
+  eq.className = "eq-bars";
+  eq.setAttribute("aria-hidden", "true");
+  eq.innerHTML = "<span></span><span></span><span></span><span></span>";
+  return eq;
+}
+
+function syncPlaybackVisualState() {
+  if (typeof document === "undefined" || !document.body) return;
+  const hasSong = Boolean(state.currentSong);
+  const bgActive = hasSong && (state.isPlaying || state.playButtonState === "buffering");
+  document.body.classList.toggle("is-audio-playing", Boolean(hasSong && state.isPlaying));
+  document.body.classList.toggle("is-bg-active", bgActive);
+  document.body.classList.toggle("is-np-open", Boolean(state.isNowPlayingOpen));
+}
+
 function crossfadeBackgroundArtwork(artworkUrl) {
+  if (!dom.npBgA) return;
+  if (!artworkUrl) {
+    dom.npBgA.classList.remove("is-visible");
+    if (dom.npBgB) dom.npBgB.classList.remove("is-visible");
+    return;
+  }
+
+  if (isLowEndDevice() || !dom.npBgB) {
+    dom.npBgA.style.backgroundImage = `url("${artworkUrl}")`;
+    dom.npBgA.classList.add("is-visible");
+    if (dom.npBgB) {
+      dom.npBgB.classList.remove("is-visible");
+      dom.npBgB.style.backgroundImage = "none";
+    }
+    state.activeBgLayer = "a";
+    return;
+  }
+
   const nextIsB = state.activeBgLayer === "a";
   const incoming = nextIsB ? dom.npBgB : dom.npBgA;
   const outgoing = nextIsB ? dom.npBgA : dom.npBgB;
 
-  incoming.style.backgroundImage = artworkUrl ? `url("${artworkUrl}")` : "none";
+  incoming.style.backgroundImage = `url("${artworkUrl}")`;
   incoming.classList.add("is-visible");
   outgoing.classList.remove("is-visible");
   state.activeBgLayer = nextIsB ? "b" : "a";
@@ -7979,7 +8418,7 @@ function applyBlobPalette(colors) {
 }
 
 function extractPaletteFromArtwork(artworkUrl, songId) {
-  const fallback = ["#f0508a", "#b83fc9", "#6d28d9"];
+  const fallback = ["#F56310", "#D95500", "#FF8C42"];
   applyBlobPalette(fallback);
   if (!artworkUrl) return;
 
@@ -8092,9 +8531,12 @@ function updateNowPlayingUI(song) {
   dom.miniTitle.textContent = song.title;
   dom.miniArtist.textContent = song.artist;
 
+  const bgCoverSize = isLowEndDevice() ? 300 : 600;
+  const bgCover = getPrimaryCoverUrl(song, bgCoverSize);
   const primaryCover = getPrimaryCoverUrl(song, 600);
-  crossfadeBackgroundArtwork(primaryCover);
+  crossfadeBackgroundArtwork(bgCover);
   extractPaletteFromArtwork(primaryCover, song.id);
+  syncPlaybackVisualState();
   bindCoverElement(dom.npCoverImg, dom.npCoverStage, song, { size: 600 });
   dom.npTitle.textContent = song.title;
   dom.npArtist.textContent = song.artist;
@@ -8132,6 +8574,7 @@ function openNowPlaying() {
   state.isNowPlayingOpen = true;
   dom.nowPlayingScreen.classList.add("is-open");
   dom.nowPlayingScreen.setAttribute("aria-hidden", "false");
+  syncPlaybackVisualState();
   try {
     window.history.pushState(
       { swaraDepth: state.screenStack.length, swaraNowPlaying: true },
@@ -8151,6 +8594,7 @@ function closeNowPlaying({ fromPopState = false, silentHistory = false } = {}) {
   state.isNowPlayingOpen = false;
   dom.nowPlayingScreen.classList.remove("is-open");
   dom.nowPlayingScreen.setAttribute("aria-hidden", "true");
+  syncPlaybackVisualState();
 }
 
 function togglePlayPause() {
@@ -8241,6 +8685,7 @@ function setPlayButtonState(mode) {
   dom.npPlayBtn.setAttribute("aria-label", label);
   dom.miniPlayBtn.innerHTML = markup;
   dom.miniPlayBtn.setAttribute("aria-label", label);
+  syncPlaybackVisualState();
 }
 
 function startProgressPolling() {

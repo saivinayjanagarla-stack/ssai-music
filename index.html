@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#2a0f2e" />
+  <meta name="theme-color" content="#020202" />
   <meta name="application-name" content="SSAI Music" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -28,12 +28,21 @@
   <link rel="preconnect" href="https://itunes.apple.com" crossorigin />
   <link rel="preconnect" href="https://api.deezer.com" crossorigin />
   <link
-    href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
+    href="https://fonts.googleapis.com/css2?family=Doto&family=DotGothic16&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
     rel="stylesheet"
   />
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
+  <!-- Single App-Wide Dynamic Background Stage (lowest layer behind all content) -->
+  <div id="app-bg-stage" class="app-bg-stage" aria-hidden="true">
+    <div id="app-bg-art-wrap" class="app-bg-art-wrap">
+      <div id="np-bg-a" class="app-bg-layer"></div>
+      <div id="np-bg-b" class="app-bg-layer"></div>
+    </div>
+    <div class="app-bg-gradient"></div>
+    <div class="app-bg-glow"></div>
+  </div>
   <!-- Full-Screen Splash Intro (once per session, tap anywhere to skip) -->
   <div id="splash-screen" class="splash-screen" role="dialog" aria-label="SSAI Music intro">
     <div class="splash-sparkles" aria-hidden="true">
@@ -62,7 +71,9 @@
         </div>
       </div>
 
-      <p id="splash-wordmark" class="splash-wordmark">SSAI Music</p>
+      <p id="splash-wordmark" class="splash-wordmark" aria-label="SSAI Music">
+        <span class="splash-char" style="--char-i: 0">S</span><span class="splash-char" style="--char-i: 1">S</span><span class="splash-char" style="--char-i: 2">A</span><span class="splash-char" style="--char-i: 3">I</span><span class="splash-char splash-char-space" style="--char-i: 4">&nbsp;</span><span class="splash-char" style="--char-i: 5">M</span><span class="splash-char" style="--char-i: 6">u</span><span class="splash-char" style="--char-i: 7">s</span><span class="splash-char" style="--char-i: 8">i</span><span class="splash-char" style="--char-i: 9">c</span>
+      </p>
     </div>
   </div>
 
@@ -72,16 +83,28 @@
       <header class="app-header">
         <div class="header-top">
           <div class="brand">
-            <img
-              id="header-logo-img"
-              class="header-logo-img"
-              src="assets/ssai-logo-symbol.png"
-              alt="SSAI Music"
-            />
-            <div>
+            <button
+              id="logo-home-btn"
+              type="button"
+              class="logo-home-btn"
+              aria-label="SSAI Music home"
+            >
+              <img
+                id="header-logo-img"
+                class="header-logo-img"
+                src="assets/ssai-logo-symbol.png"
+                alt="SSAI Music"
+              />
+            </button>
+            <button
+              id="greeting-home-btn"
+              type="button"
+              class="greeting-home-btn"
+              aria-label="SSAI Music home"
+            >
               <h1 class="brand-name" id="greeting-heading">Good evening</h1>
               <p class="brand-sub" id="header-subtitle">SSAI Music • Music for you</p>
-            </div>
+            </button>
           </div>
 
           <button
@@ -108,6 +131,23 @@
 
       <!-- Main Scrollable Viewport -->
       <main class="main-scroll" id="main-scroll">
+        <!-- Pull-to-Refresh Indicator -->
+        <div class="ptr-slot" aria-hidden="true">
+          <div id="ptr-indicator" class="ptr-indicator" hidden>
+            <div class="ptr-circle">
+              <svg class="ptr-ring-svg" viewBox="0 0 36 36" aria-hidden="true">
+                <circle class="ptr-ring-track" cx="18" cy="18" r="14" />
+                <circle id="ptr-ring-fill" class="ptr-ring-fill" cx="18" cy="18" r="14" />
+              </svg>
+              <svg class="ptr-check-svg" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M5 13l4 4L19 7" />
+              </svg>
+            </div>
+            <span id="ptr-label" class="ptr-label">PULL TO REFRESH</span>
+          </div>
+        </div>
+
+        <div id="ptr-content" class="ptr-content">
         <!-- Global Error Banner -->
         <div id="error-banner" class="error-banner" role="alert" hidden>
           <div class="error-icon" aria-hidden="true">
@@ -625,6 +665,7 @@
             </div>
           </div>
         </section>
+        </div>
       </main>
 
       <!-- Toast Message -->
@@ -644,6 +685,9 @@
               <strong id="mini-title" class="mini-title">Select a song</strong>
               <span id="mini-artist" class="mini-artist">SSAI Music</span>
             </div>
+            <span id="mini-eq" class="eq-bars mini-eq" aria-hidden="true">
+              <span></span><span></span><span></span><span></span>
+            </span>
           </button>
 
           <div class="mini-controls">
@@ -662,7 +706,11 @@
       </div>
 
       <!-- Floating Glass Bottom Navigation Bar -->
-      <nav class="bottom-nav" aria-label="Primary navigation">
+      <nav class="bottom-nav" id="bottom-nav" aria-label="Primary navigation">
+        <span id="nav-pill-slider" class="nav-pill-slider" aria-hidden="true">
+          <span id="nav-pill-liquid" class="nav-pill-liquid"></span>
+        </span>
+
         <button type="button" class="nav-item is-active" data-nav="home" aria-current="page">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1v-9.5Z" />
@@ -711,12 +759,6 @@
         aria-label="Now Playing"
         aria-hidden="true"
       >
-        <div class="np-bg-wrap" aria-hidden="true">
-          <div id="np-bg-a" class="np-bg-layer is-visible"></div>
-          <div id="np-bg-b" class="np-bg-layer"></div>
-          <div class="np-bg-dim"></div>
-        </div>
-
         <div class="np-header">
           <button id="np-close-btn" type="button" class="glass-icon-btn" aria-label="Minimize player">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
@@ -894,6 +936,18 @@
             <button id="wrong-song-btn" type="button" class="wrong-song-btn">
               Wrong song?
             </button>
+          </div>
+
+          <div class="np-waveform-wrap" aria-hidden="true">
+            <svg class="np-waveform-svg" viewBox="0 0 400 18" preserveAspectRatio="none">
+              <path
+                d="M0 9 Q 12.5 2, 25 9 T 50 9 T 75 9 T 100 9 T 125 9 T 150 9 T 175 9 T 200 9 T 225 9 T 250 9 T 275 9 T 300 9 T 325 9 T 350 9 T 375 9 T 400 9"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.4"
+                stroke-linecap="round"
+              />
+            </svg>
           </div>
         </div>
       </section>
