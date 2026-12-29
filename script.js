@@ -73,7 +73,8 @@ const TRENDING_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
 const YT_FALLBACK_CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour
 const YT_META_MATCH_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 const MAX_CONCURRENT_REQUESTS = 6;
-const SEARCH_TIMEOUT_MS = 3000;
+const SEARCH_TIMEOUT_MS = 4500;
+const DEEZER_TIMEOUT_MS = 6000;
 const ITUNES_PLAYLIST_MIN_SONGS = 15;
 const CUSTOM_PLAYLIST_MIN_SONGS = 10;
 const MIN_HOME_ITEMS = 3;
@@ -212,9 +213,51 @@ const PENALTY_KEYWORDS = [
 const memoryCatalogCache = new Map();
 const itunesInFlight = new Map();
 const deezerInFlight = new Map();
-const requestPoolWaiters = [];
+const urlInFlightRequests = new Map();
+const searchPoolWaiters = [];
+const bgPoolWaiters = [];
+const searchIdleWaiters = [];
 let activeNetworkRequests = 0;
+let activeSearchOperations = 0;
 let jsonpSeq = 0;
+
+function isSearchDebugEnabled() {
+  try {
+    return (
+      typeof location !== "undefined" &&
+      new URLSearchParams(location.search || "").get("debug") === "1"
+    );
+  } catch {
+    return false;
+  }
+}
+
+function debugLogSearch(...args) {
+  if (!isSearchDebugEnabled()) return;
+  console.log("[SSAI Search Debug]", ...args);
+}
+
+function beginActiveSearch() {
+  activeSearchOperations += 1;
+}
+
+function endActiveSearch() {
+  activeSearchOperations = Math.max(0, activeSearchOperations - 1);
+  if (activeSearchOperations === 0) {
+    while (searchIdleWaiters.length > 0) {
+      const resolve = searchIdleWaiters.shift();
+      resolve();
+    }
+    flushRequestQueue();
+  }
+}
+
+function waitForSearchIdleIfNeeded() {
+  if (activeSearchOperations === 0) return Promise.resolve();
+  return new Promise((resolve) => {
+    searchIdleWaiters.push(resolve);
+  });
+}
 
 function loadPreferredLanguagesState() {
   try {
@@ -309,6 +352,9 @@ const state = {
   searchSkeletonTimer: null,
   isPressingSearch: false,
   pendingSearchSongs: null,
+  lastSubmittedSearchKey: "",
+  searchInFlight: false,
+  searchHadError: false,
   artistsTab: {
     group: "All",
     language: initialLangState.languages.length === 1 ? initialLangState.languages[0] : "All",
@@ -458,6 +504,7 @@ const dom = {
   searchLoadMoreBtn: document.getElementById("search-load-more-btn"),
   searchEmpty: document.getElementById("search-empty"),
   searchEmptyText: document.getElementById("search-empty-text"),
+  searchRetryBtn: document.getElementById("search-retry-btn"),
   ytFallbackPrompt: document.getElementById("yt-fallback-prompt"),
   ytFallbackBtn: document.getElementById("yt-fallback-btn"),
   ytResultsSection: document.getElementById("yt-results-section"),
@@ -924,8 +971,19 @@ function bindEvents() {
     clearTimeout(state.searchDebounceTimer);
     dom.searchInput.value = "";
     dom.clearSearchBtn.hidden = true;
+    if (dom.desktopSearchInput) dom.desktopSearchInput.value = "";
+    if (dom.desktopClearSearchBtn) dom.desktopClearSearchBtn.hidden = true;
+    state.lastSubmittedSearchKey = "";
     hideSearchSuggestions();
     resetSearchToCategories();
+  });
+
+  dom.searchRetryBtn?.addEventListener("click", () => {
+    if (!state.searchQuery) return;
+    runSearch(state.searchQuery, {
+      exactMode: state.searchExactMode,
+      forceRefresh: true,
+    });
   });
 
   dom.searchExactBtn.addEventListener("click", () => {
@@ -2797,8 +2855,31 @@ function setMemoryAndStorageCache(cacheKey, payload) {
   }
 }
 
-function enqueuePooledRequest(fn) {
-  return new Promise((resolve, reject) => {
+function flushRequestQueue() {
+  while (activeNetworkRequests < MAX_CONCURRENT_REQUESTS) {
+    if (searchPoolWaiters.length > 0) {
+      const nextSearch = searchPoolWaiters.shift();
+      nextSearch();
+      continue;
+    }
+    // Pause background Home/lazy requests while any search is running
+    if (activeSearchOperations === 0 && bgPoolWaiters.length > 0) {
+      const nextBg = bgPoolWaiters.shift();
+      nextBg();
+      continue;
+    }
+    break;
+  }
+}
+
+function enqueuePooledRequest(fn, { priority = "background", dedupeKey = "" } = {}) {
+  const key = dedupeKey ? `${priority === "search" ? "S" : "B"}:${dedupeKey}` : "";
+  const globalUrlKey = dedupeKey ? String(dedupeKey) : "";
+  if (globalUrlKey && urlInFlightRequests.has(globalUrlKey)) {
+    return urlInFlightRequests.get(globalUrlKey);
+  }
+
+  const p = new Promise((resolve, reject) => {
     const run = async () => {
       activeNetworkRequests += 1;
       try {
@@ -2807,18 +2888,49 @@ function enqueuePooledRequest(fn) {
         reject(err);
       } finally {
         activeNetworkRequests -= 1;
-        if (requestPoolWaiters.length > 0 && activeNetworkRequests < MAX_CONCURRENT_REQUESTS) {
-          const next = requestPoolWaiters.shift();
-          next();
-        }
+        flushRequestQueue();
       }
     };
 
-    if (activeNetworkRequests < MAX_CONCURRENT_REQUESTS) {
+    const isSearch = priority === "search";
+    const canRunNow =
+      activeNetworkRequests < MAX_CONCURRENT_REQUESTS &&
+      (isSearch || (activeSearchOperations === 0 && searchPoolWaiters.length === 0));
+
+    if (canRunNow) {
       run();
+    } else if (isSearch) {
+      searchPoolWaiters.push(run);
     } else {
-      requestPoolWaiters.push(run);
+      bgPoolWaiters.push(run);
     }
+  });
+
+  if (globalUrlKey) {
+    urlInFlightRequests.set(globalUrlKey, p);
+    p.then(
+      () => urlInFlightRequests.delete(globalUrlKey),
+      () => urlInFlightRequests.delete(globalUrlKey)
+    );
+  }
+  return p;
+}
+
+function delayWithSignal(ms, signal = null) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(Object.assign(new Error("Aborted"), { name: "AbortError" }));
+      return;
+    }
+    const timer = setTimeout(() => {
+      if (signal && onAbort) signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(Object.assign(new Error("Aborted"), { name: "AbortError" }));
+    };
+    if (signal) signal.addEventListener("abort", onAbort, { once: true });
   });
 }
 
@@ -2861,9 +2973,9 @@ async function fetchWithTimeout(url, { signal = null, timeoutMs = SEARCH_TIMEOUT
 
 /**
  * JSONP transport for CORS-restricted endpoints (such as Deezer public API).
- * Rejects after timeoutMs and always cleans up the injected script and global callback.
+ * Rejects after timeoutMs (default 6000ms) and always cleans up the injected script and global callback.
  */
-function jsonp(url, timeoutMs = 3000) {
+function jsonp(url, timeoutMs = DEEZER_TIMEOUT_MS) {
   return new Promise((resolve, reject) => {
     const cbName = `ssaiJsonpCb_${Date.now()}_${++jsonpSeq}`;
     const script = document.createElement("script");
@@ -2896,7 +3008,9 @@ function jsonp(url, timeoutMs = 3000) {
       if (settled) return;
       settled = true;
       cleanup();
-      reject(new Error("Deezer JSONP request timed out"));
+      const timeoutErr = new Error("Deezer JSONP request timed out");
+      timeoutErr.isTimeout = true;
+      reject(timeoutErr);
     }, timeoutMs);
 
     script.onerror = () => {
@@ -2906,11 +3020,16 @@ function jsonp(url, timeoutMs = 3000) {
       reject(new Error("Deezer JSONP request failed"));
     };
 
-    const parsed = new URL(url);
-    parsed.searchParams.set("output", "jsonp");
-    parsed.searchParams.set("callback", cbName);
+    if (typeof URL === "function") {
+      const parsed = new URL(url);
+      parsed.searchParams.set("output", "jsonp");
+      parsed.searchParams.set("callback", cbName);
+      script.src = parsed.toString();
+    } else {
+      const sep = url.includes("?") ? "&" : "?";
+      script.src = `${url}${sep}output=jsonp&callback=${encodeURIComponent(cbName)}`;
+    }
     script.async = true;
-    script.src = parsed.toString();
     document.head.appendChild(script);
   });
 }
@@ -2925,7 +3044,15 @@ function setCachedDeezer(cacheKey, items) {
 
 async function searchDeezer(
   term,
-  { limit = 25, index = 0, forceRefresh = false, timeoutMs = SEARCH_TIMEOUT_MS } = {}
+  {
+    limit = 25,
+    index = 0,
+    forceRefresh = false,
+    timeoutMs = DEEZER_TIMEOUT_MS,
+    priority = "background",
+    throwOnError = false,
+    variantLabel = "",
+  } = {}
 ) {
   const normalizedTerm = (term || "").trim();
   if (!normalizedTerm) return [];
@@ -2933,65 +3060,135 @@ async function searchDeezer(
   const cacheKey = `${DEEZER_CACHE_PREFIX}${limit}::${index}::${normalizedTerm.toLowerCase()}`;
   if (!forceRefresh) {
     const cached = getCachedDeezer(cacheKey);
-    if (cached) return cached;
+    if (cached) {
+      debugLogSearch({
+        variant: variantLabel || normalizedTerm,
+        source: "Deezer",
+        status: "cache",
+        resultCount: cached.length,
+      });
+      return cached;
+    }
   }
 
-  const inflightKey = `${limit}::${index}::${normalizedTerm.toLowerCase()}`;
+  const params = new URLSearchParams({
+    q: normalizedTerm,
+    limit: String(limit),
+  });
+  if (index > 0) params.set("index", String(index));
+  const fullUrl = `${DEEZER_API_URL}?${params.toString()}`;
+
+  const inflightKey = `${priority}:${limit}::${index}::${normalizedTerm.toLowerCase()}`;
   if (!deezerInFlight.has(inflightKey)) {
-    const promise = enqueuePooledRequest(async () => {
-      if (typeof navigator !== "undefined" && navigator.onLine === false) {
-        return [];
-      }
+    const promise = enqueuePooledRequest(
+      async () => {
+        if (typeof navigator !== "undefined" && navigator.onLine === false) {
+          const offlineErr = Object.assign(new Error("Offline"), {
+            isSourceError: true,
+            source: "Deezer",
+            status: "offline",
+          });
+          debugLogSearch({
+            variant: variantLabel || normalizedTerm,
+            source: "Deezer",
+            status: "offline",
+            resultCount: 0,
+          });
+          throw offlineErr;
+        }
 
-      const params = new URLSearchParams({
-        q: normalizedTerm,
-        limit: String(limit),
-      });
-      if (index > 0) params.set("index", String(index));
+        let data;
+        try {
+          data = await jsonp(fullUrl, timeoutMs);
+        } catch (err) {
+          const st = err?.isTimeout ? "timeout" : "network-error";
+          debugLogSearch({
+            variant: variantLabel || normalizedTerm,
+            source: "Deezer",
+            status: st,
+            resultCount: 0,
+          });
+          throw Object.assign(new Error(err?.message || "Deezer failed"), {
+            isSourceError: true,
+            source: "Deezer",
+            status: st,
+            isTimeout: Boolean(err?.isTimeout),
+          });
+        }
 
-      const data = await jsonp(`${DEEZER_API_URL}?${params.toString()}`, timeoutMs);
-      if (data && data.error) {
-        return [];
-      }
+        if (data && data.error) {
+          debugLogSearch({
+            variant: variantLabel || normalizedTerm,
+            source: "Deezer",
+            status: data.error.code || "api-error",
+            resultCount: 0,
+          });
+          throw Object.assign(new Error(data.error.message || "Deezer API error"), {
+            isSourceError: true,
+            source: "Deezer",
+            status: data.error.code || "api-error",
+          });
+        }
 
-      const items = (data?.data || [])
-        .map((track) => {
-          if (!track?.id || !track?.title || !track?.artist?.name) return null;
-          const coverXl = track.album?.cover_xl || "";
-          const coverBig = track.album?.cover_big || "";
-          const coverMed = track.album?.cover_medium || "";
-          const artwork = coverXl || coverBig || coverMed || "";
-          const artworkResolution = coverXl ? 1000 : coverBig ? 500 : coverMed ? 250 : 0;
+        const items = (data?.data || [])
+          .map((track) => {
+            if (!track?.id || !track?.title || !track?.artist?.name) return null;
+            const coverXl = track.album?.cover_xl || "";
+            const coverBig = track.album?.cover_big || "";
+            const coverMed = track.album?.cover_medium || "";
+            const artwork = coverXl || coverBig || coverMed || "";
+            const artworkResolution = coverXl ? 1000 : coverBig ? 500 : coverMed ? 250 : 0;
 
-          return {
-            id: `dz_${track.id}`,
-            title: track.title,
-            artist: track.artist.name,
-            album: track.album?.title || "",
-            artwork,
-            itunesArtwork: "",
-            deezerArtwork: coverXl,
-            coverBig,
-            youtubeThumb: "",
-            artworkResolution,
-            previewUrl: track.preview || "",
-            durationMs: (Number(track.duration) || 0) * 1000,
-            genre: "Deezer",
-            language: "Telugu",
-            source: "deezer",
-          };
-        })
-        .filter(Boolean);
+            return {
+              id: `dz_${track.id}`,
+              title: track.title,
+              artist: track.artist.name,
+              album: track.album?.title || "",
+              artwork,
+              itunesArtwork: "",
+              deezerArtwork: coverXl,
+              coverBig,
+              youtubeThumb: "",
+              artworkResolution,
+              previewUrl: track.preview || "",
+              durationMs: (Number(track.duration) || 0) * 1000,
+              genre: "Deezer",
+              language: detectItemLanguage({
+                genre: "Deezer",
+                title: track.title,
+                album: track.album?.title || "",
+                artist: track.artist.name,
+              }),
+              source: "deezer",
+            };
+          })
+          .filter(Boolean);
 
-      setCachedDeezer(cacheKey, items);
-      return items;
-    }).catch(() => []);
+        debugLogSearch({
+          variant: variantLabel || normalizedTerm,
+          source: "Deezer",
+          status: 200,
+          resultCount: items.length,
+        });
+        setCachedDeezer(cacheKey, items);
+        return items;
+      },
+      { priority, dedupeKey: fullUrl }
+    );
 
     deezerInFlight.set(inflightKey, promise);
-    promise.finally(() => deezerInFlight.delete(inflightKey));
+    promise.then(
+      () => deezerInFlight.delete(inflightKey),
+      () => deezerInFlight.delete(inflightKey)
+    );
   }
 
-  return deezerInFlight.get(inflightKey);
+  try {
+    return await deezerInFlight.get(inflightKey);
+  } catch (err) {
+    if (throwOnError) throw err;
+    return [];
+  }
 }
 
 function filterAndDedupeSongs(items, filterLanguage = "All") {
@@ -3026,6 +3223,9 @@ async function searchItunes(
     logContext = "",
     signal = null,
     timeoutMs = SEARCH_TIMEOUT_MS,
+    priority = "background",
+    throwOnError = false,
+    variantLabel = "",
   } = {}
 ) {
   const normalizedTerm = term.trim();
@@ -3036,132 +3236,188 @@ async function searchItunes(
   if (!forceRefresh) {
     const cached = getCachedItunes(cacheKey);
     if (cached) {
+      debugLogSearch({
+        variant: variantLabel || normalizedTerm,
+        source: `iTunes ${country}`,
+        status: "cache",
+        resultCount: cached.length,
+      });
       return skipGenreFilter ? cached : filterAndDedupeSongs(cached, filterLanguage);
     }
   }
 
-  const inflightKey = `${modeTag}::${country}::${limit}::${offset}::${attribute}::${normalizedTerm.toLowerCase()}`;
+  const params = new URLSearchParams({
+    term: normalizedTerm,
+    country,
+    media: "music",
+    entity: "song",
+    limit: String(limit),
+  });
+  if (offset > 0) params.set("offset", String(offset));
+  if (attribute) params.set("attribute", attribute);
+  const fullUrl = `${ITUNES_API_URL}?${params.toString()}`;
+
+  const inflightKey = `${priority}:${modeTag}::${country}::${limit}::${offset}::${attribute}::${normalizedTerm.toLowerCase()}`;
   if (!itunesInFlight.has(inflightKey)) {
-    const promise = enqueuePooledRequest(async () => {
-      if (signal?.aborted) return [];
-      if (typeof navigator !== "undefined" && navigator.onLine === false) {
-        throw {
-          title: "No Internet Connection",
-          message: "You are offline. Connect to the internet to browse songs.",
-        };
-      }
-
-      const params = new URLSearchParams({
-        term: normalizedTerm,
-        country,
-        media: "music",
-        entity: "song",
-        limit: String(limit),
-      });
-      if (offset > 0) params.set("offset", String(offset));
-      if (attribute) params.set("attribute", attribute);
-
-      let res;
-      try {
-        res = await fetchWithTimeout(`${ITUNES_API_URL}?${params.toString()}`, {
-          signal,
-          timeoutMs,
-        });
-      } catch (err) {
-        if (err?.name === "AbortError" || err?.isTimeout) {
-          return [];
+    const promise = enqueuePooledRequest(
+      async () => {
+        if (signal?.aborted) return [];
+        if (typeof navigator !== "undefined" && navigator.onLine === false) {
+          throw {
+            isSourceError: true,
+            source: `iTunes ${country}`,
+            status: "offline",
+            title: "No Internet Connection",
+            message: "You are offline. Connect to the internet to browse songs.",
+          };
         }
-        throw {
-          title: "No Internet Connection",
-          message: "Could not reach iTunes Search API. Check your connection and try again.",
+
+        const attemptFetch = async () => {
+          try {
+            return await fetchWithTimeout(fullUrl, { signal, timeoutMs });
+          } catch (err) {
+            if (err?.name === "AbortError" && !err?.isTimeout) {
+              throw err;
+            }
+            const st = err?.isTimeout ? "timeout" : "network-error";
+            debugLogSearch({
+              variant: variantLabel || normalizedTerm,
+              source: `iTunes ${country}`,
+              status: st,
+              resultCount: 0,
+            });
+            throw {
+              isSourceError: true,
+              source: `iTunes ${country}`,
+              status: st,
+              isTimeout: Boolean(err?.isTimeout),
+              title: "No Internet Connection",
+              message: "Could not reach iTunes Search API. Check your connection and try again.",
+            };
+          }
         };
-      }
 
-      // Silently skip iTunes rate-limit responses (403/429) so Deezer & cached data take over
-      if (res.status === 403 || res.status === 429) {
-        return [];
-      }
+        let res = await attemptFetch();
 
-      if (!res.ok) {
-        throw {
-          title: "Music Catalog Unavailable",
-          message: `iTunes Search returned status ${res.status}. Please try again shortly.`,
-        };
-      }
+        // If iTunes returns 403 or 429, wait 1.5s and retry once
+        if (res.status === 403 || res.status === 429) {
+          debugLogSearch({
+            variant: variantLabel || normalizedTerm,
+            source: `iTunes ${country}`,
+            status: `${res.status} (retrying in 1.5s)`,
+            resultCount: 0,
+          });
+          await delayWithSignal(1500, signal);
+          res = await attemptFetch();
+        }
 
-      const data = await res.json().catch(() => ({ results: [] }));
-      const distinctGenres = new Set();
-      const items = [];
-      const seenIds = new Set();
+        if (!res.ok) {
+          debugLogSearch({
+            variant: variantLabel || normalizedTerm,
+            source: `iTunes ${country}`,
+            status: res.status,
+            resultCount: 0,
+          });
+          throw {
+            isSourceError: true,
+            source: `iTunes ${country}`,
+            status: res.status,
+            title: res.status === 403 || res.status === 429 ? "Rate Limited" : "Music Catalog Unavailable",
+            message: `iTunes Search returned status ${res.status}.`,
+          };
+        }
 
-      (data.results || []).forEach((track) => {
-        if (!track.trackId || !track.trackName || !track.artistName) return;
-        if (track.primaryGenreName) distinctGenres.add(track.primaryGenreName);
+        const data = await res.json().catch(() => ({ results: [] }));
+        const distinctGenres = new Set();
+        const items = [];
+        const seenIds = new Set();
 
-        const id = String(track.trackId);
-        if (skipGenreFilter && seenIds.has(id)) return;
+        (data.results || []).forEach((track) => {
+          if (!track.trackId || !track.trackName || !track.artistName) return;
+          if (track.primaryGenreName) distinctGenres.add(track.primaryGenreName);
 
-        const detectedLang = detectItemLanguage({
-          genre: track.primaryGenreName,
-          title: track.trackName,
-          album: track.collectionName,
-          artist: track.artistName,
-          country,
+          const id = String(track.trackId);
+          if (skipGenreFilter && seenIds.has(id)) return;
+
+          const detectedLang = detectItemLanguage({
+            genre: track.primaryGenreName,
+            title: track.trackName,
+            album: track.collectionName,
+            artist: track.artistName,
+            country,
+          });
+          const mappedLang = ALLOWED_LANGUAGES.has(detectedLang) ? detectedLang : null;
+          if (!skipGenreFilter && !mappedLang) return;
+          seenIds.add(id);
+
+          const dubbedFlag = isDubbedTeluguEntry(
+            track.trackName,
+            track.collectionName,
+            track.primaryGenreName
+          );
+          const finalLang = dubbedFlag ? "Telugu" : mappedLang || "Unknown";
+
+          const artSmall = track.artworkUrl100 || "";
+          const artwork = artSmall ? artSmall.replace("100x100", "600x600") : "";
+          items.push({
+            id,
+            artistId: track.artistId ? String(track.artistId) : "",
+            collectionId: track.collectionId ? String(track.collectionId) : "",
+            releaseDate: track.releaseDate || "",
+            trackCount: Number(track.trackCount) || 0,
+            title: track.trackName,
+            artist: track.artistName,
+            album: track.collectionName || "",
+            artwork,
+            itunesArtwork: artwork,
+            deezerArtwork: "",
+            coverBig: "",
+            youtubeThumb: "",
+            artworkResolution: artwork ? 600 : 0,
+            previewUrl: track.previewUrl || "",
+            trackViewUrl: track.trackViewUrl || "",
+            durationMs: Number(track.trackTimeMillis) || 0,
+            genre: track.primaryGenreName || "",
+            language: finalLang,
+            dubbed: dubbedFlag,
+            source: "itunes",
+          });
         });
-        const mappedLang = ALLOWED_LANGUAGES.has(detectedLang) ? detectedLang : null;
-        if (!skipGenreFilter && !mappedLang) return;
-        seenIds.add(id);
 
-        const dubbedFlag = isDubbedTeluguEntry(
-          track.trackName,
-          track.collectionName,
-          track.primaryGenreName
-        );
-        const finalLang = dubbedFlag ? "Telugu" : mappedLang || "Unknown";
-
-        const artSmall = track.artworkUrl100 || "";
-        const artwork = artSmall ? artSmall.replace("100x100", "600x600") : "";
-        items.push({
-          id,
-          artistId: track.artistId ? String(track.artistId) : "",
-          collectionId: track.collectionId ? String(track.collectionId) : "",
-          releaseDate: track.releaseDate || "",
-          trackCount: Number(track.trackCount) || 0,
-          title: track.trackName,
-          artist: track.artistName,
-          album: track.collectionName || "",
-          artwork,
-          itunesArtwork: artwork,
-          deezerArtwork: "",
-          coverBig: "",
-          youtubeThumb: "",
-          artworkResolution: artwork ? 600 : 0,
-          previewUrl: track.previewUrl || "",
-          trackViewUrl: track.trackViewUrl || "",
-          durationMs: Number(track.trackTimeMillis) || 0,
-          genre: track.primaryGenreName || "",
-          language: finalLang,
-          dubbed: dubbedFlag,
-          source: "itunes",
+        debugLogSearch({
+          variant: variantLabel || normalizedTerm,
+          source: `iTunes ${country}`,
+          status: res.status,
+          resultCount: items.length,
         });
-      });
 
-      if (!skipGenreFilter) {
-        console.log(
-          `[SSAI Music][iTunes primaryGenreName][${logContext || `${country}:${normalizedTerm}`}]`,
-          [...distinctGenres]
-        );
-      }
+        if (!skipGenreFilter) {
+          console.log(
+            `[SSAI Music][iTunes primaryGenreName][${logContext || `${country}:${normalizedTerm}`}]`,
+            [...distinctGenres]
+          );
+        }
 
-      setCachedItunes(cacheKey, items);
-      return items;
-    });
+        setCachedItunes(cacheKey, items);
+        return items;
+      },
+      { priority, dedupeKey: fullUrl }
+    );
 
     itunesInFlight.set(inflightKey, promise);
-    promise.finally(() => itunesInFlight.delete(inflightKey));
+    promise.then(
+      () => itunesInFlight.delete(inflightKey),
+      () => itunesInFlight.delete(inflightKey)
+    );
   }
 
-  const rawItems = await itunesInFlight.get(inflightKey);
+  let rawItems;
+  try {
+    rawItems = await itunesInFlight.get(inflightKey);
+  } catch (err) {
+    if (throwOnError || err?.title === "No Internet Connection") throw err;
+    return [];
+  }
   return skipGenreFilter ? rawItems : filterAndDedupeSongs(rawItems, filterLanguage);
 }
 
@@ -6450,6 +6706,8 @@ async function renderRow(
   if (!spec.loader) return sec;
 
   try {
+    await waitForSearchIdleIfNeeded();
+    if (token !== state.homeRenderToken) return sec;
     const rawPayload = await spec.loader();
     if (token !== state.homeRenderToken) return sec;
 
@@ -7306,7 +7564,14 @@ async function lookupItunesCached(paramsObj) {
   });
 }
 
-async function searchItunesEntityCached(term, country, entity, limit = 15, signal = null) {
+async function searchItunesEntityCached(
+  term,
+  country,
+  entity,
+  limit = 15,
+  signal = null,
+  { priority = "background" } = {}
+) {
   const cleanTerm = (term || "").trim();
   if (!cleanTerm) return [];
   const params = new URLSearchParams({
@@ -7324,20 +7589,31 @@ async function searchItunesEntityCached(term, country, entity, limit = 15, signa
     return [];
   }
 
-  return enqueuePooledRequest(async () => {
-    const res = await fetchWithTimeout(`${ITUNES_API_URL}?${params.toString()}`, {
-      signal,
-      timeoutMs: SEARCH_TIMEOUT_MS,
-    });
-    if (res.status === 403 || res.status === 429 || !res.ok) return [];
-    const json = await res.json().catch(() => ({ results: [] }));
-    const results = Array.isArray(json.results) ? json.results : [];
-    setCachedLookup(cacheKey, results);
-    return results;
-  }).catch(() => []);
+  const fullUrl = `${ITUNES_API_URL}?${params.toString()}`;
+  return enqueuePooledRequest(
+    async () => {
+      let res = await fetchWithTimeout(fullUrl, {
+        signal,
+        timeoutMs: SEARCH_TIMEOUT_MS,
+      });
+      if (res.status === 403 || res.status === 429) {
+        await delayWithSignal(1500, signal);
+        res = await fetchWithTimeout(fullUrl, {
+          signal,
+          timeoutMs: SEARCH_TIMEOUT_MS,
+        });
+      }
+      if (!res.ok) return [];
+      const json = await res.json().catch(() => ({ results: [] }));
+      const results = Array.isArray(json.results) ? json.results : [];
+      setCachedLookup(cacheKey, results);
+      return results;
+    },
+    { priority, dedupeKey: fullUrl }
+  ).catch(() => []);
 }
 
-async function deezerJsonpCached(pathAndQuery) {
+async function deezerJsonpCached(pathAndQuery, { priority = "background" } = {}) {
   const cacheKey = `dz:${pathAndQuery}`;
   const cached = getCachedLookup(cacheKey);
   if (cached) return cached;
@@ -7346,14 +7622,18 @@ async function deezerJsonpCached(pathAndQuery) {
     throw new Error("Offline");
   }
 
-  return enqueuePooledRequest(async () => {
-    const data = await jsonp(`${DEEZER_BASE_URL}${pathAndQuery}`, 3000);
-    if (data && data.error) {
-      throw new Error(data.error.message || "Deezer lookup error");
-    }
-    setCachedLookup(cacheKey, data);
-    return data;
-  });
+  const fullUrl = `${DEEZER_BASE_URL}${pathAndQuery}`;
+  return enqueuePooledRequest(
+    async () => {
+      const data = await jsonp(fullUrl, DEEZER_TIMEOUT_MS);
+      if (data && data.error) {
+        throw new Error(data.error.message || "Deezer lookup error");
+      }
+      setCachedLookup(cacheKey, data);
+      return data;
+    },
+    { priority, dedupeKey: fullUrl }
+  );
 }
 
 function mapItunesRawTrack(item, defaultLang = "") {
@@ -8537,6 +8817,40 @@ function normalizeSearchText(text) {
     .trim();
 }
 
+function cleanSearchPiece(text) {
+  let s = String(text || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+  while (/([\p{L}\p{N}])\.([\p{L}\p{N}])/u.test(s)) {
+    s = s.replace(/([\p{L}\p{N}])\.([\p{L}\p{N}])/gu, "$1$2");
+  }
+  return s
+    .replace(/["'“”‘’`«»()[\]{}:.\-–—_/\\|,!?]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+}
+
+function parseSearchQuery(rawQuery) {
+  const original = String(rawQuery || "").trim();
+  const fromMatch = original.match(/[\(\[]\s*from\b\s*(.+?)\s*[\)\]]/i);
+  const rawMovie = fromMatch ? fromMatch[1] : "";
+  const rawTitle = fromMatch
+    ? original.replace(fromMatch[0], " ").replace(/\s+/g, " ").trim()
+    : original;
+
+  const title = cleanSearchPiece(rawTitle);
+  const movie = cleanSearchPiece(rawMovie);
+  const cleanedFull = cleanSearchPiece(`${rawTitle} ${rawMovie}`) || cleanSearchPiece(original);
+
+  return {
+    original,
+    title: title || cleanedFull,
+    movie,
+    cleanedFull,
+  };
+}
+
 function collapseSearchVowels(norm) {
   return norm
     .replace(/aa/g, "a")
@@ -8571,33 +8885,74 @@ function swapIndianSpelling(norm) {
     .replace(/k/g, "c");
 }
 
+function swapSearchConsonants(norm) {
+  const base = String(norm || "").toLowerCase();
+  const toSimple = base
+    .replace(/th/g, "t")
+    .replace(/w/g, "v")
+    .replace(/c(?!h)/g, "k")
+    .replace(/z/g, "j");
+  if (toSimple !== base) {
+    return toSimple;
+  }
+  return base
+    .replace(/t(?!h)/g, "th")
+    .replace(/v/g, "w")
+    .replace(/k/g, "c")
+    .replace(/j/g, "z");
+}
+
 function buildQueryVariants(rawQuery, exactMode = false) {
-  const norm = normalizeSearchText(rawQuery);
-  if (!norm) return [];
-  if (exactMode) return [rawQuery.trim()];
+  const parsed = parseSearchQuery(rawQuery);
+  if (!parsed.cleanedFull && !parsed.original) return [];
+  if (exactMode) return [parsed.original];
 
   const variants = [];
   const addVariant = (v) => {
-    const clean = (v || "").replace(/\s+/g, " ").trim();
-    if (clean && !variants.includes(clean) && variants.length < 5) {
+    const clean = String(v || "").replace(/\s+/g, " ").trim();
+    if (clean && !variants.includes(clean)) {
       variants.push(clean);
     }
   };
 
-  addVariant(norm); // a) original normalized text
-  addVariant(collapseSearchVowels(norm)); // b) vowel-collapsed
-  addVariant(swapIndianSpelling(norm)); // c) Indian spelling swaps & double letters
-
-  const words = norm.split(" ").filter(Boolean);
-  if (words.length >= 2) {
-    addVariant(words.slice(0, 2).join(" ")); // d) first two words
+  // a) cleaned title + movie
+  if (parsed.title && parsed.movie) {
+    addVariant(`${parsed.title} ${parsed.movie}`);
   }
-  if (words.length >= 3) {
-    const longest = words.reduce((a, b) => (b.length > a.length ? b : a), "");
-    addVariant(longest); // e) longest word (3+ words)
+  // b) cleaned title only
+  if (parsed.title) {
+    addVariant(parsed.title);
+  }
+  // c) movie only
+  if (parsed.movie) {
+    addVariant(parsed.movie);
   }
 
-  return variants.slice(0, 5);
+  const titleWords = parsed.title.split(" ").filter(Boolean);
+  // d) first two words of the title
+  if (titleWords.length >= 2) {
+    addVariant(titleWords.slice(0, 2).join(" "));
+  }
+  // e) longest word
+  if (titleWords.length >= 2) {
+    const longest = titleWords.reduce((a, b) => (b.length > a.length ? b : a), "");
+    if (longest.length >= 3) {
+      addVariant(longest);
+    }
+  }
+
+  // f) vowel-collapsed and th/t, v/w, k/c, z/j swaps of the title
+  if (parsed.title) {
+    addVariant(collapseSearchVowels(parsed.title));
+    addVariant(swapSearchConsonants(parsed.title));
+  }
+
+  // g) the original text
+  if (parsed.original) {
+    addVariant(parsed.original);
+  }
+
+  return variants;
 }
 
 function levenshteinDistance(a, b) {
@@ -8709,39 +9064,87 @@ function scoreFieldSimilarity(normQuery, queryForms, rawField) {
 }
 
 function rankSearchResults(rawQuery, songs, exactMode = false) {
-  const normQ = normalizeSearchText(rawQuery);
-  if (!normQ) return [];
+  const parsed = parseSearchQuery(rawQuery);
+  const normQ = parsed.cleanedFull || normalizeSearchText(rawQuery);
+  const titleTarget = parsed.title || normQ;
+  const movieTarget = parsed.movie || "";
+  if (!normQ && !titleTarget) return [];
 
-  const queryForms = [...new Set([
-    normQ,
-    collapseSearchVowels(normQ),
-    swapIndianSpelling(normQ),
-  ])];
+  const titleForms = [...new Set([
+    titleTarget,
+    collapseSearchVowels(titleTarget),
+    swapSearchConsonants(titleTarget),
+    swapIndianSpelling(titleTarget),
+  ].filter(Boolean))];
+  const movieForms = movieTarget
+    ? [...new Set([movieTarget, collapseSearchVowels(movieTarget), swapSearchConsonants(movieTarget)].filter(Boolean))]
+    : [];
+  const fullForms = [...new Set([normQ, ...titleForms, ...movieForms].filter(Boolean))];
+
   const queryTokens = normQ.split(" ").filter((w) => w.length >= 2);
   const threshold = exactMode ? 0.16 : 0.22;
 
   const scored = [];
 
   for (const song of songs) {
-    const cleanTitle = cleanTrackForLyrics(song.title, "") || song.title;
-    const rawTitleScore = scoreFieldSimilarity(normQ, queryForms, song.title);
-    const cleanTitleScore = scoreFieldSimilarity(normQ, queryForms, cleanTitle);
-    const titleScore = Math.max(rawTitleScore, cleanTitleScore);
+    const cleanTitleRaw = cleanTrackForLyrics(song.title, "") || song.title;
+    const cleanTitlePiece = cleanSearchPiece(cleanTitleRaw);
+    const fullTitlePiece = cleanSearchPiece(song.title);
 
-    const artistScore = scoreFieldSimilarity(normQ, queryForms, song.artist) * 0.9;
-    const albumScore = scoreFieldSimilarity(normQ, queryForms, song.album) * 0.72;
-    const combinedScore = scoreFieldSimilarity(normQ, queryForms, `${cleanTitle} ${song.artist}`) * 0.95;
+    const rawTitleScore = scoreFieldSimilarity(titleTarget, titleForms, song.title);
+    const cleanTitleScore = scoreFieldSimilarity(titleTarget, titleForms, cleanTitleRaw);
+    const fullQueryTitleScore =
+      normQ !== titleTarget
+        ? Math.max(
+            scoreFieldSimilarity(normQ, fullForms, song.title),
+            scoreFieldSimilarity(normQ, fullForms, cleanTitleRaw)
+          )
+        : 0;
+    const titleScore = Math.max(rawTitleScore, cleanTitleScore, fullQueryTitleScore);
+
+    const artistScore = scoreFieldSimilarity(titleTarget, fullForms, song.artist) * 0.9;
+    const albumScoreDirect = scoreFieldSimilarity(normQ, fullForms, song.album) * 0.8;
+    const movieAlbumScore = movieTarget
+      ? scoreFieldSimilarity(movieTarget, movieForms, song.album)
+      : 0;
+    const albumScore = Math.max(albumScoreDirect, movieAlbumScore * 0.92);
+    const combinedScore =
+      scoreFieldSimilarity(normQ, fullForms, `${cleanTitleRaw} ${song.artist} ${song.album}`) * 0.95;
 
     let total = Math.max(titleScore, artistScore, albumScore, combinedScore);
 
-    // Extra boost when title explicitly starts with the normalized query
-    if (normalizeSearchText(cleanTitle).startsWith(normQ)) {
+    if (movieTarget && movieAlbumScore >= 0.45) {
+      total += movieAlbumScore * 0.45;
+    }
+
+    // Strict tier priority:
+    // Tier 3: exact title match
+    // Tier 2: title starts with the query
+    // Tier 1: fuzzy / artist / album match
+    const isExactTitle =
+      Boolean(titleTarget) &&
+      (cleanTitlePiece === titleTarget ||
+        fullTitlePiece === titleTarget ||
+        cleanTitlePiece === normQ ||
+        fullTitlePiece === normQ);
+    const isStartsWithTitle =
+      !isExactTitle &&
+      Boolean(titleTarget) &&
+      (cleanTitlePiece.startsWith(titleTarget) ||
+        fullTitlePiece.startsWith(titleTarget) ||
+        cleanTitlePiece.startsWith(normQ) ||
+        fullTitlePiece.startsWith(normQ));
+    const matchTier = isExactTitle ? 3 : isStartsWithTitle ? 2 : 1;
+
+    if (isStartsWithTitle) {
       total += 0.25;
+    } else if (isExactTitle) {
+      total += 0.5;
     }
 
     // Token coverage bonus across combined metadata
     if (queryTokens.length > 0) {
-      const metaNorm = normalizeSearchText(`${cleanTitle} ${song.artist} ${song.album}`);
+      const metaNorm = normalizeSearchText(`${cleanTitleRaw} ${song.artist} ${song.album}`);
       const metaWords = metaNorm.split(" ").filter(Boolean);
       let matchedTokens = 0;
       queryTokens.forEach((qt) => {
@@ -8755,26 +9158,27 @@ function rankSearchResults(rawQuery, songs, exactMode = false) {
     }
 
     if (exactMode) {
-      const exactSub = normQ;
-      const hay = normalizeSearchText(`${song.title} ${song.artist} ${song.album}`);
+      const exactSub = titleTarget || normQ;
+      const hay = cleanSearchPiece(`${song.title} ${song.artist} ${song.album}`);
       if (!hay.includes(exactSub) && total < 0.45) {
         continue;
       }
     }
 
-    if (total >= threshold) {
+    if (matchTier > 1 || total >= threshold) {
       scored.push({
         song,
+        tier: matchTier,
         score: total,
         matchedField:
           artistScore > titleScore && artistScore >= albumScore
             ? song.artist
-            : cleanTitle,
+            : cleanTitleRaw,
       });
     }
   }
 
-  scored.sort((a, b) => b.score - a.score);
+  scored.sort((a, b) => b.tier - a.tier || b.score - a.score);
   return scored;
 }
 
@@ -8983,7 +9387,12 @@ function getLocalSearchSuggestions(rawQuery, maxItems = 5) {
   return scored.slice(0, maxItems).map((entry) => entry.item);
 }
 
-function submitSearchQuery(rawVal) {
+function normalizeSearchDedupKey(rawVal, exactMode = false) {
+  const cleaned = cleanSearchPiece(rawVal) || String(rawVal || "").trim().toLowerCase();
+  return `${exactMode ? "exact" : "fuzzy"}::${cleaned}`;
+}
+
+function submitSearchQuery(rawVal, { force = false } = {}) {
   clearTimeout(state.searchDebounceTimer);
   hideSearchSuggestions();
   const q = String(rawVal || "").trim();
@@ -8994,15 +9403,26 @@ function submitSearchQuery(rawVal) {
   if (dom.clearSearchBtn) dom.clearSearchBtn.hidden = !rawVal;
   if (dom.desktopClearSearchBtn) dom.desktopClearSearchBtn.hidden = !rawVal;
   if (!q) {
+    state.lastSubmittedSearchKey = "";
     resetSearchToCategories();
     return;
   }
   if (state.activeNav !== "search" || state.screenStack.length > 0) {
     switchNav("search");
   }
+  const dedupKey = normalizeSearchDedupKey(q, false);
+  if (
+    !force &&
+    state.lastSubmittedSearchKey === dedupKey &&
+    (state.searchInFlight || (!state.searchHadError && state.searchSongs.length > 0))
+  ) {
+    debugLogSearch("DEDUPED_SUBMIT", q);
+    return;
+  }
+  state.lastSubmittedSearchKey = dedupKey;
   state.searchQuery = q;
   state.searchExactMode = false;
-  runSearch(q);
+  runSearch(q, { forceRefresh: force });
 }
 
 function handleSearchInputChange(val, inputEl, clearBtn, suggestionsEl) {
@@ -9016,6 +9436,7 @@ function handleSearchInputChange(val, inputEl, clearBtn, suggestionsEl) {
   clearTimeout(state.searchDebounceTimer);
 
   if (trimmed.length === 0) {
+    state.lastSubmittedSearchKey = "";
     hideSearchSuggestions();
     resetSearchToCategories();
     return;
@@ -9028,9 +9449,18 @@ function handleSearchInputChange(val, inputEl, clearBtn, suggestionsEl) {
   }
 
   state.searchDebounceTimer = setTimeout(() => {
+    const dedupKey = normalizeSearchDedupKey(trimmed, false);
+    if (
+      state.lastSubmittedSearchKey === dedupKey &&
+      (state.searchInFlight || (state.activeNav === "search" && !state.searchHadError && state.searchSongs.length > 0))
+    ) {
+      debugLogSearch("DEDUPED_DEBOUNCE", trimmed);
+      return;
+    }
     if (state.activeNav !== "search" || state.screenStack.length > 0) {
       switchNav("search");
     }
+    state.lastSubmittedSearchKey = dedupKey;
     state.searchQuery = trimmed;
     state.searchExactMode = false;
     runSearch(trimmed);
@@ -9128,15 +9558,20 @@ async function runSearch(
   state.searchAbortController = controller;
   const signal = controller.signal;
   const token = append ? state.searchToken : ++state.searchToken;
-  const normQuery = normalizeSearchText(query);
+  const parsedQuery = parseSearchQuery(query);
+  const normQuery = parsedQuery.cleanedFull || normalizeSearchText(query);
   const searchCacheKey = `${SEARCH_CACHE_PREFIX}${exactMode ? "exact" : "fuzzy"}:${offset}:${normQuery}`;
 
   if (!append) {
+    state.searchQuery = String(query || "").trim();
     setSearchLoadingState(true);
     state.searchOffset = 0;
     state.pendingSearchSongs = null;
     state.searchYtSongs = [];
+    state.searchHadError = false;
   }
+  state.searchInFlight = true;
+  state.lastSubmittedSearchKey = normalizeSearchDedupKey(query, exactMode);
 
   dom.searchCategoriesWrap.hidden = true;
   dom.searchResultsWrap.hidden = false;
@@ -9148,6 +9583,7 @@ async function runSearch(
   let showedCachedFirst = false;
   if (!append) {
     dom.searchEmpty.hidden = true;
+    if (dom.searchRetryBtn) dom.searchRetryBtn.hidden = true;
     dom.searchCorrectionBar.hidden = true;
     dom.searchLoadMoreWrap.hidden = true;
     dom.ytFallbackPrompt.hidden = true;
@@ -9187,9 +9623,10 @@ async function runSearch(
     }
   }
 
+  beginActiveSearch();
   try {
     const workingTracks = append ? [...state.searchSongs] : showedCachedFirst ? [...state.searchSongs] : [];
-    const deezerIndex = Math.floor(offset / 50) * 25;
+    const deezerIndex = Math.floor(offset / 50) * 50;
     let firstRealRendered = showedCachedFirst;
     let totalRawFetched = 0;
 
@@ -9208,6 +9645,7 @@ async function runSearch(
         firstRealRendered = true;
         clearTimeout(state.searchSkeletonTimer);
         dom.searchEmpty.hidden = true;
+        if (dom.searchRetryBtn) dom.searchRetryBtn.hidden = true;
       }
 
       if (nextSongs.length > 0) {
@@ -9218,120 +9656,104 @@ async function runSearch(
       }
     };
 
-    // STAGE 1 (instant): iTunes IN (limit=25), iTunes US (limit=15), Deezer (limit=25) with 3s timeouts
-    const stage1Tasks = [
-      searchItunes(query, {
-        country: "IN",
-        filterLanguage: "All",
-        limit: 25,
-        offset,
-        skipGenreFilter: true,
-        forceRefresh,
-        signal,
-        timeoutMs: SEARCH_TIMEOUT_MS,
-        logContext: "Search-S1-IN",
-      }).then((res) => {
-        handleBatchArrival(res);
-        return res;
-      }),
-      searchItunes(query, {
-        country: "US",
-        filterLanguage: "All",
-        limit: 15,
-        offset,
-        skipGenreFilter: true,
-        forceRefresh,
-        signal,
-        timeoutMs: SEARCH_TIMEOUT_MS,
-        logContext: "Search-S1-US",
-      }).then((res) => {
-        handleBatchArrival(res);
-        return res;
-      }),
-      searchDeezer(query, {
-        limit: 25,
-        index: deezerIndex,
-        forceRefresh,
-        timeoutMs: SEARCH_TIMEOUT_MS,
-      }).then((res) => {
-        handleBatchArrival(res);
-        return res;
-      }),
-    ];
+    const variants = buildQueryVariants(query, exactMode);
+    const activeVariants = variants.length > 0 ? variants : [query.trim()];
+    debugLogSearch("VARIANTS", query, {
+      parsed: parsedQuery,
+      variants: activeVariants,
+      exactMode,
+    });
 
-    // Fetch Artists & Albums groups alongside Stage 1 (respecting <= 6 request pool)
+    // Build tasks across all variants in parallel (queue caps concurrency at 6 and deduplicates URLs)
+    const searchTasks = [];
+    activeVariants.forEach((variant) => {
+      searchTasks.push(
+        searchItunes(variant, {
+          country: "IN",
+          filterLanguage: "All",
+          limit: 50,
+          offset,
+          skipGenreFilter: true,
+          forceRefresh,
+          signal,
+          timeoutMs: SEARCH_TIMEOUT_MS,
+          priority: "search",
+          throwOnError: true,
+          variantLabel: variant,
+          logContext: "Search-IN",
+        }).then((res) => {
+          handleBatchArrival(res);
+          return { source: "itunes-in", variant, count: res.length };
+        }),
+        searchItunes(variant, {
+          country: "US",
+          filterLanguage: "All",
+          limit: 50,
+          offset,
+          skipGenreFilter: true,
+          forceRefresh,
+          signal,
+          timeoutMs: SEARCH_TIMEOUT_MS,
+          priority: "search",
+          throwOnError: true,
+          variantLabel: variant,
+          logContext: "Search-US",
+        }).then((res) => {
+          handleBatchArrival(res);
+          return { source: "itunes-us", variant, count: res.length };
+        }),
+        searchDeezer(variant, {
+          limit: 50,
+          index: deezerIndex,
+          forceRefresh,
+          timeoutMs: DEEZER_TIMEOUT_MS,
+          priority: "search",
+          throwOnError: true,
+          variantLabel: variant,
+        }).then((res) => {
+          handleBatchArrival(res);
+          return { source: "deezer", variant, count: res.length };
+        })
+      );
+    });
+
+    const groupVariant = parsedQuery.title || query;
     const groupPromise =
       offset === 0
-        ? Promise.all([
-          deezerJsonpCached(`/search/artist?q=${encodeURIComponent(query)}&limit=10`).catch(() => null),
-          searchItunesEntityCached(query, "IN", "musicArtist", 6, signal).catch(() => []),
-          searchItunesEntityCached(query, "IN", "album", 12, signal).catch(() => []),
-          deezerJsonpCached(`/search/album?q=${encodeURIComponent(query)}&limit=10`).catch(() => null),
+        ? Promise.allSettled([
+          deezerJsonpCached(`/search/artist?q=${encodeURIComponent(groupVariant)}&limit=10`, { priority: "search" }),
+          searchItunesEntityCached(groupVariant, "IN", "musicArtist", 6, signal, { priority: "search" }),
+          searchItunesEntityCached(parsedQuery.movie || groupVariant, "IN", "album", 12, signal, { priority: "search" }),
+          deezerJsonpCached(`/search/album?q=${encodeURIComponent(parsedQuery.movie || groupVariant)}&limit=10`, { priority: "search" }),
         ])
         : Promise.resolve(null);
 
-    await Promise.allSettled(stage1Tasks);
+    const settledSources = await Promise.allSettled(searchTasks);
     if (token !== state.searchToken || signal.aborted) return;
 
     clearTimeout(state.searchSkeletonTimer);
+    dom.searchFindingMore.hidden = true;
     hideError();
 
-    const currentDeduped = mergeSearchTracks(workingTracks);
-    const currentRanked = rankSearchResults(query, currentDeduped, exactMode);
-    const topScore = currentRanked[0]?.score ?? 0;
-
-    // STAGE 2 (background): Only if Stage 1 gave < 8 results or low fuzzy score
-    const needsStage2 =
-      !exactMode &&
-      offset === 0 &&
-      (currentRanked.length < 8 || topScore < 0.55);
-
-    if (needsStage2) {
-      const allVariants = buildQueryVariants(query, false);
-      const stage2Variants = allVariants.slice(1);
-      if (stage2Variants.length > 0) {
-        dom.searchFindingMore.hidden = false;
-        const stage2Tasks = [];
-        stage2Variants.forEach((variant) => {
-          stage2Tasks.push(
-            searchDeezer(variant, {
-              limit: 25,
-              index: 0,
-              forceRefresh,
-              timeoutMs: SEARCH_TIMEOUT_MS,
-            }).then((res) => {
-              handleBatchArrival(res);
-              return res;
-            }),
-            searchItunes(variant, {
-              country: "IN",
-              filterLanguage: "All",
-              limit: 25,
-              offset: 0,
-              skipGenreFilter: true,
-              forceRefresh,
-              signal,
-              timeoutMs: SEARCH_TIMEOUT_MS,
-              logContext: "Search-S2-IN",
-            }).then((res) => {
-              handleBatchArrival(res);
-              return res;
-            })
-          );
-        });
-        await Promise.allSettled(stage2Tasks);
-        if (token !== state.searchToken || signal.aborted) return;
-        dom.searchFindingMore.hidden = true;
+    let failedSourceCount = 0;
+    settledSources.forEach((outcome) => {
+      if (outcome.status === "rejected" && outcome.reason?.name !== "AbortError") {
+        failedSourceCount += 1;
       }
-    }
+    });
 
     const groupResults = await groupPromise;
     if (token !== state.searchToken || signal.aborted) return;
 
     if (groupResults) {
-      const [dzArtistRes, itArtistHits, itAlbumsIn, dzAlbumsRes] = groupResults;
+      const valOrNull = (entry) => (entry?.status === "fulfilled" ? entry.value : null);
+      const dzArtistRes = valOrNull(groupResults[0]);
+      const itArtistHits = valOrNull(groupResults[1]) || [];
+      const itAlbumsIn = valOrNull(groupResults[2]) || [];
+      const dzAlbumsRes = valOrNull(groupResults[3]);
+
       const mergedArtists = mergeSearchArtists(dzArtistRes?.data, itArtistHits);
-      const itAlbums = (itAlbumsIn || []).map((a) => normalizeAlbumEntry(a, "itunes"));
+      const itAlbums = itAlbumsIn.map((a) => normalizeAlbumEntry(a, "itunes"));
       const dzAlbums = Array.isArray(dzAlbumsRes?.data)
         ? dzAlbumsRes.data.map((a) => normalizeAlbumEntry(a, "deezer"))
         : [];
@@ -9354,20 +9776,25 @@ async function runSearch(
       dom.searchList.innerHTML = "";
     }
 
-    if (finalSongs.length === 0 && state.searchAlbums.length === 0 && state.searchArtists.length === 0) {
+    state.searchHadError = failedSourceCount > 0;
+
+    if (failedSourceCount > 0) {
       dom.searchEmpty.hidden = false;
-      dom.searchEmptyText.textContent = `No songs, albums, or artists found for "${query}".`;
+      dom.searchEmptyText.textContent = "Couldn't reach iTunes or Deezer. Try again";
+      if (dom.searchRetryBtn) dom.searchRetryBtn.hidden = false;
+    } else if (finalSongs.length === 0) {
+      dom.searchEmpty.hidden = false;
+      dom.searchEmptyText.textContent = "No songs found";
+      if (dom.searchRetryBtn) dom.searchRetryBtn.hidden = true;
     } else {
-      dom.searchEmpty.hidden = finalSongs.length > 0;
-      if (finalSongs.length === 0) {
-        dom.searchEmptyText.textContent = `No song matches found for "${query}".`;
-      }
+      dom.searchEmpty.hidden = true;
+      if (dom.searchRetryBtn) dom.searchRetryBtn.hidden = true;
     }
 
     dom.ytFallbackPrompt.hidden = finalSongs.length >= 5;
     dom.searchLoadMoreWrap.hidden = finalSongs.length === 0 || totalRawFetched === 0;
 
-    if (!append && (finalSongs.length > 0 || state.searchAlbums.length > 0 || state.searchArtists.length > 0)) {
+    if (!append && failedSourceCount === 0 && (finalSongs.length > 0 || state.searchAlbums.length > 0 || state.searchArtists.length > 0)) {
       setMemoryAndStorageCache(searchCacheKey, {
         songs: finalSongs,
         albums: state.searchAlbums,
@@ -9375,22 +9802,37 @@ async function runSearch(
       });
     }
     if (token === state.searchToken) {
+      state.searchInFlight = false;
       setSearchLoadingState(false);
+    }
+
+    if (!append && finalSongs.length < 3 && token === state.searchToken && !signal.aborted) {
+      state.searchYtPromise = searchMoreOnYouTube({ autoTriggered: true });
+    } else if (!append) {
+      state.searchYtPromise = null;
     }
   } catch (err) {
     if (token !== state.searchToken || signal.aborted) return;
+    state.searchInFlight = false;
+    state.searchHadError = true;
     setSearchLoadingState(false);
     clearTimeout(state.searchSkeletonTimer);
     dom.searchFindingMore.hidden = true;
     if (!append && !showedCachedFirst) {
       dom.searchList.innerHTML = "";
       dom.searchEmpty.hidden = false;
-      dom.searchEmptyText.textContent = err?.message || "Search failed.";
+      dom.searchEmptyText.textContent = "Couldn't reach iTunes or Deezer. Try again";
+      if (dom.searchRetryBtn) dom.searchRetryBtn.hidden = false;
       dom.ytFallbackPrompt.hidden = false;
     }
     if (err?.title || err?.message) {
       showError(err.title || "Search Error", err.message);
     }
+  } finally {
+    if (token === state.searchToken) {
+      state.searchInFlight = false;
+    }
+    endActiveSearch();
   }
 }
 
@@ -9616,25 +10058,31 @@ async function enrichYouTubeSong(ytSong) {
   return { ...ytSong, showYtBadge: true };
 }
 
-async function searchMoreOnYouTube() {
+async function searchMoreOnYouTube({ autoTriggered = false } = {}) {
   const query = state.searchQuery.trim();
   if (!query) return;
 
   if (!isApiKeyConfigured()) {
-    showError("YouTube API Key Needed", "Add your YouTube API key in script.js");
+    if (!autoTriggered) {
+      showError("YouTube API Key Needed", "Add your YouTube API key in script.js");
+    }
     return;
   }
 
   if (typeof navigator !== "undefined" && navigator.onLine === false) {
-    showError("No Internet Connection", "You are offline. Connect to search on YouTube.");
+    if (!autoTriggered) {
+      showError("No Internet Connection", "You are offline. Connect to search on YouTube.");
+    }
     return;
   }
 
-  const normKey = normalizeSearchText(query);
+  const parsed = parseSearchQuery(query);
+  const ytQuery = parsed.cleanedFull || query;
+  const normKey = normalizeSearchText(ytQuery);
   const searchToken = state.searchToken;
   const cached = getCachedYouTubeSearch(normKey);
 
-  const renderAndEnrichYouTube = async (baseSongs) => {
+  const renderAndEnrichYouTube = async (baseSongs, { skipNetworkEnrich = false } = {}) => {
     const preMatched = baseSongs.map((s) => {
       const cachedMatch = s.youtubeVideoId ? getCachedYouTubeMatch(s.youtubeVideoId) : null;
       return cachedMatch ? applyMatchedCatalogData(s, cachedMatch) : { ...s, showYtBadge: true };
@@ -9646,7 +10094,11 @@ async function searchMoreOnYouTube() {
     renderTrackList(dom.ytResultsList, preMatched);
 
     if (preMatched.length === 0) {
-      showToast("No YouTube song results found");
+      if (!autoTriggered) showToast("No YouTube song results found");
+      return;
+    }
+
+    if (skipNetworkEnrich) {
       return;
     }
 
@@ -9670,34 +10122,48 @@ async function searchMoreOnYouTube() {
   };
 
   if (cached) {
-    await renderAndEnrichYouTube(cached);
+    debugLogSearch("youtube-fallback-cache", ytQuery, { count: cached.length, autoTriggered });
+    await renderAndEnrichYouTube(cached, { skipNetworkEnrich: autoTriggered });
     return;
   }
 
   dom.ytFallbackBtn.disabled = true;
   dom.ytFallbackBtn.textContent = "Searching YouTube...";
 
+  let songs = null;
+  beginActiveSearch();
   try {
     const searchUrl = new URL("https://www.googleapis.com/youtube/v3/search");
     searchUrl.searchParams.set("part", "snippet");
-    searchUrl.searchParams.set("q", `${query} song`);
+    searchUrl.searchParams.set("q", `${ytQuery} song`);
     searchUrl.searchParams.set("type", "video");
     searchUrl.searchParams.set("videoCategoryId", "10");
     searchUrl.searchParams.set("maxResults", "15");
     searchUrl.searchParams.set("key", API_KEY);
 
-    const searchRes = await fetch(searchUrl.toString());
-    const searchData = await searchRes.json().catch(() => ({}));
-    if (!searchRes.ok) {
-      throw classifyYouTubeError(searchRes.status, searchData);
-    }
+    const searchData = await enqueuePooledRequest(
+      async () => {
+        const searchRes = await fetch(searchUrl.toString());
+        const data = await searchRes.json().catch(() => ({}));
+        debugLogSearch("youtube-search", ytQuery, {
+          status: searchRes.status,
+          count: Array.isArray(data.items) ? data.items.length : 0,
+          autoTriggered,
+        });
+        if (!searchRes.ok) {
+          throw classifyYouTubeError(searchRes.status, data);
+        }
+        return data;
+      },
+      { priority: "search", dedupeKey: searchUrl.toString() }
+    );
 
     const searchItems = searchData.items || [];
     const videoIds = searchItems.map((it) => it?.id?.videoId).filter(Boolean);
     if (videoIds.length === 0) {
       setCachedYouTubeSearch(normKey, []);
       dom.ytResultsSection.hidden = true;
-      showToast("No YouTube song results found");
+      if (!autoTriggered) showToast("No YouTube song results found");
       return;
     }
 
@@ -9706,11 +10172,21 @@ async function searchMoreOnYouTube() {
     videosUrl.searchParams.set("id", videoIds.join(","));
     videosUrl.searchParams.set("key", API_KEY);
 
-    const videosRes = await fetch(videosUrl.toString());
-    const videosData = await videosRes.json().catch(() => ({}));
-    if (!videosRes.ok) {
-      throw classifyYouTubeError(videosRes.status, videosData);
-    }
+    const videosData = await enqueuePooledRequest(
+      async () => {
+        const videosRes = await fetch(videosUrl.toString());
+        const data = await videosRes.json().catch(() => ({}));
+        debugLogSearch("youtube-videos", ytQuery, {
+          status: videosRes.status,
+          count: Array.isArray(data.items) ? data.items.length : 0,
+        });
+        if (!videosRes.ok) {
+          throw classifyYouTubeError(videosRes.status, data);
+        }
+        return data;
+      },
+      { priority: "search", dedupeKey: videosUrl.toString() }
+    );
 
     const durationById = new Map();
     const detailById = new Map();
@@ -9719,7 +10195,7 @@ async function searchMoreOnYouTube() {
       detailById.set(vid.id, vid);
     });
 
-    const songs = searchItems
+    songs = searchItems
       .map((item) => {
         const videoId = item?.id?.videoId;
         if (!videoId) return null;
@@ -9758,12 +10234,19 @@ async function searchMoreOnYouTube() {
 
     setCachedYouTubeSearch(normKey, songs);
     hideError();
-    await renderAndEnrichYouTube(songs);
   } catch (err) {
-    showError(err.title || "YouTube Search Error", err.message || "Could not search YouTube.");
+    if (!autoTriggered) {
+      showError(err.title || "YouTube Search Error", err.message || "Could not search YouTube.");
+    }
+    songs = null;
   } finally {
+    endActiveSearch();
     dom.ytFallbackBtn.disabled = false;
     dom.ytFallbackBtn.textContent = "Search more on YouTube";
+  }
+
+  if (Array.isArray(songs)) {
+    await renderAndEnrichYouTube(songs, { skipNetworkEnrich: autoTriggered });
   }
 }
 
